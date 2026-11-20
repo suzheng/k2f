@@ -197,14 +197,11 @@ fn import_local_png_from_invoice_example() {
     fs::create_dir_all(&dir).unwrap();
     let png = invoice_logo_png();
     fs::write(dir.join("logo.png"), &png).unwrap();
-    let result = markdown_to_k2f(
-        "# Logo\n\n![Company logo](logo.png)\n",
-        {
-            let mut opts = report_opts();
-            opts.image_base = dir;
-            opts
-        },
-    )
+    let result = markdown_to_k2f("# Logo\n\n![Company logo](logo.png)\n", {
+        let mut opts = report_opts();
+        opts.image_base = dir;
+        opts
+    })
     .unwrap();
     assert!(
         result.report.warnings.is_empty(),

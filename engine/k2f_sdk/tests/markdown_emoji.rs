@@ -29,8 +29,7 @@ fn lock_runs(bytes: &[u8]) -> Vec<TextGlyphRun> {
 
 #[test]
 fn markdown_checkmark_compiles_with_sc_and_emoji_fonts() {
-    let result =
-        markdown_to_k2f("done ✅\n", report_opts()).unwrap_or_else(|e| panic!("{e}"));
+    let result = markdown_to_k2f("done ✅\n", report_opts()).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(result.bytes[0], 0x50);
     assert_eq!(result.bytes[1], 0x4b);
     let pkg = unpack_bytes(&result.bytes).unwrap();

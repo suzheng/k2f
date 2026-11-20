@@ -1,4 +1,5 @@
 use crate::layout_context::SizeConstraint;
+use crate::stage_time::{time_stage, OpenStageClock};
 use crate::LayoutContext;
 use k2f_core::{Modifier, Pt};
 
@@ -20,6 +21,20 @@ pub fn layout_code_block(
     variant: Option<&str>,
     modifiers: &[Modifier],
     _constraint: SizeConstraint,
+    ctx: &LayoutContext,
+) -> Result<TextLayout, String> {
+    crate::session::remember(ctx, text, role, variant, modifiers, None, || {
+        time_stage(&ctx.phases, OpenStageClock::add_text, || {
+            layout_code_block_untimed(text, role, variant, modifiers, ctx)
+        })
+    })
+}
+
+fn layout_code_block_untimed(
+    text: &str,
+    role: &str,
+    variant: Option<&str>,
+    modifiers: &[Modifier],
     ctx: &LayoutContext,
 ) -> Result<TextLayout, String> {
     // Split runs by modifiers, then by embedded-font coverage (same as `layout_text`).

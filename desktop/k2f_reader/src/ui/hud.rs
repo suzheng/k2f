@@ -2,6 +2,7 @@ use super::chrome::{
     banner_compact, banner_copy, banner_height_at, chrome_top_at, hud_color, page_status_label,
     zoom_label,
 };
+use super::commands::{Command, MenuTab};
 use super::draw::{blend_over, fill_rect, fill_round_rect, hline, stroke_arc, stroke_line, Rect};
 use super::font::{
     draw_text_centered, draw_text_px, ellipsize_to_width, em_height, text_width_px, wrap_text,
@@ -42,9 +43,9 @@ const PRIMARY_FG: u32 = 0xFFFFFF;
 const TOOLTIP_BG: u32 = 0x1C1C1E;
 const TOOLTIP_FG: u32 = 0xF5F5F7;
 const PAD_X: u32 = 20;
-const GAP: u32 = 8;
+pub(crate) const GAP: u32 = 8;
 const ICON_BTN: u32 = 36;
-const BTN_H: u32 = 36;
+pub(crate) const BTN_H: u32 = 36;
 const RADIUS: u32 = 8;
 const CARET_W: u32 = 28;
 const MENU_ITEM_H: u32 = 34;
@@ -67,6 +68,12 @@ pub enum ChromeHit {
     Export,
     ExportMenu,
     ExportItem(usize),
+    Menu(MenuTab),
+    Command(Command),
+    /// Index into [`k2f_edit::EditSession::style_roles`].
+    VocabRole(u16),
+    /// Index into [`k2f_edit::EditSession::style_variants`].
+    VocabVariant(u16),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -76,8 +83,12 @@ pub struct ChromePaint {
     pub export_menu_open: bool,
     pub editing: bool,
     pub dirty: bool,
+    /// Save is visible for a form document, and after an in-place edit.
+    pub show_save: bool,
     pub disk_newer: bool,
     pub note: Option<String>,
+    /// Painted page label while the edit session, not the lock, owns the bitmaps.
+    pub page_label: Option<String>,
 }
 
 pub struct ToolbarLayout {
@@ -185,7 +196,13 @@ pub fn toolbar_layout_at(
     }
 }
 
-fn layout_for(app: &AppState, win_w: u32, scale: f32, editing: bool) -> ToolbarLayout {
+fn layout_for(
+    app: &AppState,
+    win_w: u32,
+    scale: f32,
+    editing: bool,
+    show_save: bool,
+) -> ToolbarLayout {
     toolbar_layout_at(
         win_w,
         app.export_format().action_label(),
@@ -193,7 +210,7 @@ fn layout_for(app: &AppState, win_w: u32, scale: f32, editing: bool) -> ToolbarL
         scale,
         true,
         editing,
-        editing && app.has_form_fields(),
+        show_save,
     )
 }
 
@@ -246,8 +263,9 @@ pub fn chrome_hit_at(
     scale: f32,
     export_menu_open: bool,
     editing: bool,
+    show_save: bool,
 ) -> Option<ChromeHit> {
-    let layout = layout_for(app, win_w, scale, editing);
+    let layout = layout_for(app, win_w, scale, editing, show_save);
     if toolbar_hit_y(win_h, y, scale) {
         if layout.open.contains(x, y) {
             return Some(ChromeHit::Open);
@@ -390,7 +408,7 @@ pub fn in_chrome(
         return true;
     }
     if export_menu_open {
-        let layout = layout_for(app, win_w, scale, editing);
+        let layout = layout_for(app, win_w, scale, editing, false);
         if export_menu_rect(&layout, scale).contains(x, y) {
             return true;
         }
@@ -605,7 +623,7 @@ pub fn draw_hud(
     let export_label = app.export_format().action_label();
     let format_label = app.export_format().hud_label();
     let zoom = zoom_label(app);
-    let show_save = chrome.editing && app.has_form_fields();
+    let show_save = chrome.show_save;
     let layout = toolbar_layout_at(
         width,
         export_label,
@@ -670,23 +688,31 @@ pub fn draw_hud(
         draw_text_centered(buf, width, height, save, "Save", PRIMARY_FG, body);
     }
 
-    let title_h = em_height(title_px);
-    let sub_h = em_height(cap);
-    let stack_gap = dip(5, scale);
-    let block_h = title_h + stack_gap + sub_h;
-    let title_y = ((tb.saturating_sub(block_h)) / 2) as i32;
-    let sub_y = title_y + title_h as i32 + stack_gap as i32;
-    let title_x = {
-        let last = layout.save.or(layout.edit).unwrap_or(layout.open);
-        last.x + last.w as i32 + dip(12, scale) as i32
-    };
-    let title_max = (layout.reload.x - title_x - dip(12, scale) as i32).max(48) as u32;
-    let title = ellipsize_to_width(app.title(), title_max, title_px);
-    draw_text_px(
-        buf, width, height, title_x, title_y, &title, TITLE, title_px,
-    );
-    let sub = page_status_label(app);
-    draw_text_px(buf, width, height, title_x, sub_y, &sub, SUBTITLE, cap);
+    // File / Edit / Insert / Format / View occupy this slot while editing.
+    // The name stays on the window title. Painting it here shows through the
+    // tabs, because the tab fill is the same color as the toolbar.
+    if !chrome.editing {
+        let title_h = em_height(title_px);
+        let sub_h = em_height(cap);
+        let stack_gap = dip(5, scale);
+        let block_h = title_h + stack_gap + sub_h;
+        let title_y = ((tb.saturating_sub(block_h)) / 2) as i32;
+        let sub_y = title_y + title_h as i32 + stack_gap as i32;
+        let title_x = {
+            let last = layout.save.or(layout.edit).unwrap_or(layout.open);
+            last.x + last.w as i32 + dip(12, scale) as i32
+        };
+        let title_max = (layout.reload.x - title_x - dip(12, scale) as i32).max(48) as u32;
+        let title = ellipsize_to_width(app.title(), title_max, title_px);
+        draw_text_px(
+            buf, width, height, title_x, title_y, &title, TITLE, title_px,
+        );
+        let sub = chrome
+            .page_label
+            .clone()
+            .unwrap_or_else(|| page_status_label(app));
+        draw_text_px(buf, width, height, title_x, sub_y, &sub, SUBTITLE, cap);
+    }
 
     let (h, p) = is_hit(hover, pressed, ChromeHit::ZoomOut);
     paint_icon_btn(buf, width, height, layout.zoom_out, h, p, radius);

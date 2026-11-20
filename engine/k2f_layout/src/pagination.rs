@@ -320,6 +320,29 @@ impl Paginator {
     pub fn add_item(&mut self, item: GeometryNode) {
         self.pages[self.current_page_index].root.children.push(item);
     }
+
+    /// Make sure `pages[index]` exists. Does not move the cursor.
+    pub fn ensure_page_slot(&mut self, index: usize) {
+        while self.pages.len() <= index {
+            let i = self.pages.len();
+            self.pages.push(Page {
+                index: i,
+                width: self.page_config.width,
+                height: self.page_config.height,
+                root: GeometryNode {
+                    id: format!("root_page_{i}"),
+                    x: Pt::ZERO,
+                    y: Pt::ZERO,
+                    width: self.page_config.width,
+                    height: self.page_config.height,
+                    glyphs: vec![],
+                    text_runs: vec![],
+                    fill_rects: vec![],
+                    children: vec![],
+                },
+            });
+        }
+    }
 }
 
 #[cfg(test)]

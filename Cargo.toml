@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "engine/k2f_core",
+    "engine/k2f_edit",
     "engine/k2f_text",
     "engine/k2f_math",
     "engine/k2f_layout",
@@ -22,6 +23,7 @@ members = [
 ]
 default-members = [
     "engine/k2f_core",
+    "engine/k2f_edit",
     "engine/k2f_text",
     "engine/k2f_math",
     "engine/k2f_layout",

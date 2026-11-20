@@ -18,6 +18,21 @@ pub(crate) fn paginate_flow_items(
     canvas_mode: CanvasMode,
     ctx: &LayoutContext,
 ) -> Result<(), String> {
+    let _span = ctx
+        .phases
+        .as_ref()
+        .map(crate::stage_time::PaginationSpan::enter);
+    if crate::session::memory_is_outer(ctx) {
+        return crate::session::paginate_recorded(
+            items,
+            paginator,
+            content_width,
+            gap,
+            align_items,
+            canvas_mode,
+            ctx,
+        );
+    }
     let n = items.len();
     let mut i = 0;
     while i < n {
@@ -53,7 +68,7 @@ pub(crate) fn region_break(paginator: &mut Paginator) -> Result<(), String> {
     Ok(())
 }
 
-fn keep_group_end(items: &[SemanticNode], start: usize) -> usize {
+pub(crate) fn keep_group_end(items: &[SemanticNode], start: usize) -> usize {
     let mut end = start;
     while end + 1 < items.len() && items[end].keep_with_next {
         end += 1;
@@ -61,7 +76,7 @@ fn keep_group_end(items: &[SemanticNode], start: usize) -> usize {
     end
 }
 
-fn ensure_group_starts_together(
+pub(crate) fn ensure_group_starts_together(
     items: &[SemanticNode],
     start: usize,
     end: usize,
@@ -137,7 +152,7 @@ fn can_split_stack(node: &SemanticNode, ctx: &LayoutContext) -> Result<bool, Str
     Ok(padding == crate::resolved_style::EdgeInsets::ZERO)
 }
 
-fn apply_gap(paginator: &mut Paginator, gap: Pt, canvas_mode: CanvasMode) {
+pub(crate) fn apply_gap(paginator: &mut Paginator, gap: Pt, canvas_mode: CanvasMode) {
     if canvas_mode == CanvasMode::Infinite {
         paginator.current_y += gap;
         return;

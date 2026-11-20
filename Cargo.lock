@@ -2200,6 +2200,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "k2f_edit"
+version = "0.3.3"
+dependencies = [
+ "k2f_core",
+ "k2f_layout",
+ "k2f_package",
+ "k2f_text",
+ "serde_json",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "k2f_idml"
 version = "0.3.3"
 dependencies = [
@@ -2349,6 +2361,7 @@ dependencies = [
  "image 0.25.6",
  "k2f_core",
  "k2f_docx",
+ "k2f_edit",
  "k2f_idml",
  "k2f_markdown",
  "k2f_package",

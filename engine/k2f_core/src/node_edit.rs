@@ -21,6 +21,16 @@ pub enum NodeEditError {
         got: usize,
     },
     InvalidCheckboxValue(String),
+    NotCharBoundary {
+        id: String,
+        byte: usize,
+    },
+    ByteRange {
+        id: String,
+        start: usize,
+        end: usize,
+        len: usize,
+    },
 }
 
 impl std::fmt::Display for NodeEditError {
@@ -45,6 +55,17 @@ impl std::fmt::Display for NodeEditError {
             }
             Self::InvalidCheckboxValue(id) => {
                 write!(f, "checkbox '{id}' value must be \"\" or \"true\"")
+            }
+            Self::NotCharBoundary { id, byte } => {
+                write!(f, "byte {byte} is not a char boundary in '{id}'")
+            }
+            Self::ByteRange {
+                id,
+                start,
+                end,
+                len,
+            } => {
+                write!(f, "byte range {start}..{end} is outside '{id}' (len {len})")
             }
         }
     }

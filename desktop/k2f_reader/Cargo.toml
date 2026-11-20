@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 k2f_core = { path = "../../engine/k2f_core" }
+k2f_edit = { path = "../../engine/k2f_edit" }
 k2f_paint = { path = "../../engine/k2f_paint" }
 k2f_package = { path = "../../engine/k2f_package" }
 k2f_sdk = { path = "../../engine/k2f_sdk" }

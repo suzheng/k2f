@@ -56,18 +56,9 @@ fn form_application_root_json_is_a_real_application() {
     assert_eq!(node.id, "root");
     let ids = field_ids(&node);
     assert!(ids.iter().any(|id| id == "app.name"), "name: {ids:?}");
-    assert!(
-        ids.iter().any(|id| id == "app.address"),
-        "address: {ids:?}"
-    );
-    assert!(
-        ids.iter().any(|id| id == "app.agree"),
-        "checkbox: {ids:?}"
-    );
-    assert!(
-        ids.iter().any(|id| id == "app.date"),
-        "date: {ids:?}"
-    );
+    assert!(ids.iter().any(|id| id == "app.address"), "address: {ids:?}");
+    assert!(ids.iter().any(|id| id == "app.agree"), "checkbox: {ids:?}");
+    assert!(ids.iter().any(|id| id == "app.date"), "date: {ids:?}");
 }
 
 #[test]
@@ -168,11 +159,7 @@ fn markdown_underscores_are_not_imported_as_form_fields() {
 fn form_application_root_passes_package_nodes_schema() {
     let node = load_form_application_root();
     let value = serde_json::to_value(&node).unwrap();
-    validate_content_json(
-        &value,
-        "examples/form_application/content/root.json",
-    )
-    .unwrap();
+    validate_content_json(&value, "examples/form_application/content/root.json").unwrap();
 }
 
 #[test]
@@ -188,8 +175,7 @@ fn published_mcp_tools_json_matches_engine_catalog() {
     let engine = fs::read_to_string(repo_root().join("engine/k2f_mcp/mcp_tools.json")).unwrap();
     let public = fs::read_to_string(repo_root().join("sdk/js/public/mcp_tools.json")).unwrap();
     assert_eq!(
-        engine,
-        public,
+        engine, public,
         "sdk/js/public/mcp_tools.json must mirror engine/k2f_mcp/mcp_tools.json"
     );
     assert!(

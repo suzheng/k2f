@@ -4,6 +4,7 @@
 
 mod blit;
 mod chrome;
+mod commands;
 mod coords;
 mod discard_dialog;
 pub mod display_scale;
@@ -38,6 +39,7 @@ pub use crate::export::{
 };
 pub use chrome::{banner_copy, overlay_label, page_inset_y, window_chrome_h, window_title};
 pub use coords::PageView;
+pub use commands::{Command, MenuTab};
 pub use hud::{
     copy_hit, export_hit, export_label_x, export_menu_hit, export_menu_item_hit, open_hit,
     reload_hit, ChromeHit, COPY_ALL_TOOLTIP, EXPORT_ACTION_LABEL, HUD_HEIGHT, STATUS_HEIGHT,

@@ -205,7 +205,7 @@ impl Gui {
         let current = FileIdentity::from_path(&path);
         match self
             .disk
-            .poll(Instant::now(), current, self.session.is_fill_dirty())
+            .poll(Instant::now(), current, self.session.blocks_reload())
         {
             Decision::Idle => {
                 if self.session.disk_newer() {
@@ -229,11 +229,10 @@ impl Gui {
         let active = self.source.is_some() && self.session.app().is_some();
         let disk = self.disk.wake_at(now, active);
         let lod = self.session.display_wake_at();
-        match (lod, disk) {
-            (Some(a), Some(b)) => event_loop.set_control_flow(ControlFlow::WaitUntil(a.min(b))),
-            (Some(a), None) => event_loop.set_control_flow(ControlFlow::WaitUntil(a)),
-            (None, Some(b)) => event_loop.set_control_flow(ControlFlow::WaitUntil(b)),
-            (None, None) => event_loop.set_control_flow(ControlFlow::Wait),
+        let geometry = self.session.geometry_wake_at();
+        match [lod, disk, geometry].into_iter().flatten().min() {
+            Some(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
+            None => event_loop.set_control_flow(ControlFlow::Wait),
         }
     }
 
@@ -302,6 +301,55 @@ impl Gui {
         self.sync_ime();
     }
 
+    fn body_key(&mut self, event: &winit::event::KeyEvent) {
+        let ctrl = self.modifiers.control_key();
+        let super_key = self.modifiers.super_key();
+        let shift = self.modifiers.shift_key();
+        if ctrl || super_key {
+            if let Some(KeyBind::Char(ch)) = bind_key(&event.logical_key) {
+                if self.session.command_key(ch, shift) {
+                    self.redraw();
+                    return;
+                }
+            }
+            if let Some(bind) = bind_key(&event.logical_key) {
+                if let Some(action) = key_action(bind, ctrl, shift, super_key) {
+                    if action == Action::Save && accept_key(event.repeat, Action::Save) {
+                        self.save_shortcut();
+                    } else if action == Action::Copy && accept_key(event.repeat, Action::Copy) {
+                        if let Some(payload) = self.session.active_copy() {
+                            self.copy_to_clipboard(payload.plain);
+                        }
+                    }
+                    return;
+                }
+            }
+        }
+        if self.ime_on {
+            return;
+        }
+        match &event.logical_key {
+            Key::Named(NamedKey::Backspace) => self.session.backspace_key(),
+            Key::Named(NamedKey::Delete) => self.session.delete_key(),
+            Key::Named(NamedKey::Enter) => self.session.press_enter(),
+            Key::Named(NamedKey::ArrowLeft) => self.session.move_body(true, shift),
+            Key::Named(NamedKey::ArrowRight) => self.session.move_body(false, shift),
+            Key::Named(NamedKey::Home) => self.session.move_body_edge(false, shift),
+            Key::Named(NamedKey::End) => self.session.move_body_edge(true, shift),
+            _ => {
+                if let Some(text) = event.text.as_ref() {
+                    if !text.is_empty()
+                        && !ctrl
+                        && !super_key
+                        && !text.chars().all(|c| c.is_control())
+                    {
+                        self.session.type_text(text);
+                    }
+                }
+            }
+        }
+    }
+
     fn apply_staged_save(&mut self) {
         let Some(staged) = self.session.take_staged_save() else {
             return;
@@ -356,9 +404,22 @@ impl Gui {
     fn save_shortcut(&mut self) {
         if self.session.popover_open() {
             self.save_open_node();
+        } else if self.session.body_dirty() {
+            self.save_body();
         } else {
             self.save_fill();
         }
+    }
+
+    fn save_body(&mut self) {
+        match self.session.save_body() {
+            Ok(_) => self.apply_staged_save(),
+            Err(e) => {
+                eprintln!("save: {e:#}");
+                self.fail_save(format!("save failed: {e:#}"));
+            }
+        }
+        self.sync_ime();
     }
 
     fn sync_ime(&self) {
@@ -381,6 +442,15 @@ impl Gui {
         {
             if super::macos::take_menu_open() {
                 self.begin_open();
+            }
+            if let Some(tag) = super::macos::take_command() {
+                if let Some(cmd) = super::commands::Command::from_tag(tag) {
+                    self.session.run_command(cmd);
+                    if self.session.take_export_request() {
+                        self.begin_export();
+                    }
+                    self.redraw();
+                }
             }
             if let Some(format) = super::macos::take_copy_format() {
                 if let Some(app) = self.session.app_mut() {
@@ -435,7 +505,7 @@ impl ApplicationHandler<Wake> for Gui {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.drain_os_open();
         self.poll_disk();
-        if self.session.tick_display_lod() {
+        if self.session.tick_display_lod() || self.session.tick_geometry_check() {
             self.redraw();
         }
         self.arm_wait(event_loop);
@@ -511,7 +581,9 @@ impl ApplicationHandler<Wake> for Gui {
                             }
                             ChromeHit::Save => {
                                 self.session.close_export_menu();
-                                if self.session.is_fill_dirty() {
+                                if self.session.body_dirty() {
+                                    self.save_body();
+                                } else if self.session.is_fill_dirty() {
                                     self.save_fill();
                                 }
                             }
@@ -549,6 +621,13 @@ impl ApplicationHandler<Wake> for Gui {
                                 self.session.close_export_menu();
                                 self.reload_from_disk(true);
                             }
+                            ChromeHit::Menu(_)
+                            | ChromeHit::Command(_)
+                            | ChromeHit::VocabRole(_)
+                            | ChromeHit::VocabVariant(_) => {}
+                        }
+                        if self.session.take_export_request() {
+                            self.begin_export();
                         }
                         self.redraw();
                         return;
@@ -653,6 +732,12 @@ impl ApplicationHandler<Wake> for Gui {
                             }
                         }
                     }
+                    self.sync_ime();
+                    self.redraw();
+                    return;
+                }
+                if self.session.body_keys() {
+                    self.body_key(&event);
                     self.sync_ime();
                     self.redraw();
                     return;

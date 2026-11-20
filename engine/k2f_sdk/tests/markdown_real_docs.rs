@@ -85,7 +85,8 @@ fn font_bytes_override_embeds_a_face_that_covers_cjk() {
     let md = "合同\n";
     let roboto = fs::read(repo_root().join("assets/fonts/Roboto-Regular.ttf")).unwrap();
     let err = markdown_to_k2f(md, {
-        let mut opts = MarkdownOptions::new("Document", repo_root().join("templates/invoice")).unwrap();
+        let mut opts =
+            MarkdownOptions::new("Document", repo_root().join("templates/invoice")).unwrap();
         opts.font_bytes = Some(roboto);
         opts
     })
@@ -97,7 +98,8 @@ fn font_bytes_override_embeds_a_face_that_covers_cjk() {
 
     let noto = fs::read(repo_root().join("assets/fonts/NotoSansSC-Regular.otf")).unwrap();
     let ok = markdown_to_k2f(md, {
-        let mut opts = MarkdownOptions::new("Document", repo_root().join("templates/invoice")).unwrap();
+        let mut opts =
+            MarkdownOptions::new("Document", repo_root().join("templates/invoice")).unwrap();
         opts.font_bytes = Some(noto);
         opts
     })

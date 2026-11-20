@@ -65,12 +65,11 @@ let package_bytes = ed.save_bytes()?;
 "#;
 
     let res = markdown_to_k2f(sample_md, {
-        let mut opts =
-            MarkdownOptions::new(
-                "K2F Typography & Visual Style Specification",
-                root.join("templates/report"),
-            )
-            .unwrap();
+        let mut opts = MarkdownOptions::new(
+            "K2F Typography & Visual Style Specification",
+            root.join("templates/report"),
+        )
+        .unwrap();
         opts.page_size = PageSize::A4;
         opts
     })

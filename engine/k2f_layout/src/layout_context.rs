@@ -1,8 +1,11 @@
+use crate::stage_time::OpenStageClock;
 use crate::Theme;
 use k2f_core::Pt;
 use k2f_text::FontLibrary;
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 // We hold fonts and theme.
 pub struct LayoutContext<'a> {
@@ -10,6 +13,10 @@ pub struct LayoutContext<'a> {
     pub theme: &'a Theme,
     /// Derived list marker labels keyed by semantic node id (used during arrangement).
     pub list_markers: HashMap<String, String>,
+    /// Present only while `compile_outcome_timed` is measuring layout sub-stages.
+    pub(crate) phases: Option<Rc<RefCell<OpenStageClock>>>,
+    /// Edit-session text cache and pagination checkpoints. Compile leaves this empty.
+    pub(crate) memory: Option<crate::session::SessionCache>,
 }
 
 impl<'a> LayoutContext<'a> {
@@ -18,7 +25,14 @@ impl<'a> LayoutContext<'a> {
             fonts,
             theme,
             list_markers: HashMap::new(),
+            phases: None,
+            memory: None,
         }
+    }
+
+    pub(crate) fn with_memory(mut self, memory: crate::session::SessionCache) -> Self {
+        self.memory = Some(memory);
+        self
     }
 }
 

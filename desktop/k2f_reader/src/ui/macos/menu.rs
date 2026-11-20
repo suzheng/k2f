@@ -1,5 +1,6 @@
-use super::{request_copy_format, request_menu_open};
+use super::{request_command, request_copy_format, request_menu_open};
 use crate::copy::CopyFormat;
+use crate::ui::commands::Command;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{declare_class, msg_send, msg_send_id, mutability, sel, ClassType, DeclaredClass};
@@ -37,6 +38,15 @@ declare_class!(
         fn copy_as_text(&self, _sender: Option<&AnyObject>) {
             request_copy_format(CopyFormat::Plain);
             sync_copy_format_checks(CopyFormat::Plain);
+        }
+
+        #[method(performCommand:)]
+        fn perform_command(&self, sender: Option<&AnyObject>) {
+            let Some(sender) = sender else {
+                return;
+            };
+            let tag: isize = unsafe { msg_send![sender, tag] };
+            request_command(tag as i32);
         }
     }
 );
@@ -134,8 +144,58 @@ pub fn install_menus() {
         let _: () = msg_send![&open, setTarget: &*target];
     }
     file_menu.addItem(&open);
+    add_commands(
+        &file_menu,
+        mtm,
+        &target,
+        &[
+            Command::New,
+            Command::Save,
+            Command::SaveAs,
+            Command::ExportPdf,
+            Command::ExportPng,
+        ],
+    );
     file_item.setSubmenu(Some(&file_menu));
-    unsafe { menubar.insertItem_atIndex(&file_item, 1) };
+    // Winit's bar has only the application menu. A fixed index of 2 is past
+    // `numberOfItems`, and AppKit aborts inside `applicationDidFinishLaunching`.
+    menubar.addItem(&file_item);
+    add_menu(mtm, &menubar, &target, "Edit", &[
+        Command::Undo,
+        Command::Redo,
+        Command::Cut,
+        Command::CopySel,
+        Command::Paste,
+        Command::SelectAll,
+        Command::Find,
+    ]);
+    add_menu(mtm, &menubar, &target, "Insert", &[
+        Command::Paragraph,
+        Command::H1,
+        Command::H2,
+        Command::H3,
+        Command::H4,
+        Command::ListItem,
+        Command::Rule,
+        Command::Table,
+        Command::PageBreak,
+    ]);
+    add_menu(mtm, &menubar, &target, "Format", &[
+        Command::Emphasis,
+        Command::Underline,
+        Command::Strike,
+        Command::Link,
+        Command::Super,
+        Command::Sub,
+        Command::RoleBody,
+        Command::RoleH1,
+    ]);
+    add_menu(mtm, &menubar, &target, "View", &[
+        Command::ZoomIn,
+        Command::ZoomOut,
+        Command::ToggleEdit,
+        Command::Page,
+    ]);
 
     let settings_item = unsafe {
         NSMenuItem::initWithTitle_action_keyEquivalent(
@@ -171,7 +231,7 @@ pub fn install_menus() {
     settings_menu.addItem(&copy_md);
     settings_menu.addItem(&copy_text);
     settings_item.setSubmenu(Some(&settings_menu));
-    unsafe { menubar.insertItem_atIndex(&settings_item, 2) };
+    menubar.addItem(&settings_item);
 
     COPY_MD_ITEM.with(|slot| *slot.borrow_mut() = Some(copy_md));
     COPY_TEXT_ITEM.with(|slot| *slot.borrow_mut() = Some(copy_text));
@@ -180,4 +240,44 @@ pub fn install_menus() {
         _ => CopyFormat::Markdown,
     };
     sync_copy_format_checks(initial);
+}
+
+fn add_menu(
+    mtm: MainThreadMarker,
+    menubar: &NSMenu,
+    target: &MenuTarget,
+    title: &str,
+    commands: &[Command],
+) {
+    let item = unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            mtm.alloc(),
+            &objc2_foundation::NSString::from_str(title),
+            None,
+            ns_string!(""),
+        )
+    };
+    let menu = NSMenu::new(mtm);
+    unsafe { menu.setTitle(&objc2_foundation::NSString::from_str(title)) };
+    add_commands(&menu, mtm, target, commands);
+    item.setSubmenu(Some(&menu));
+    menubar.addItem(&item);
+}
+
+fn add_commands(menu: &NSMenu, mtm: MainThreadMarker, target: &MenuTarget, commands: &[Command]) {
+    for cmd in commands {
+        let item = unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(
+                mtm.alloc(),
+                &objc2_foundation::NSString::from_str(cmd.label()),
+                Some(sel!(performCommand:)),
+                ns_string!(""),
+            )
+        };
+        unsafe {
+            let _: () = msg_send![&item, setTag: cmd.tag() as isize];
+            let _: () = msg_send![&item, setTarget: &*target];
+        }
+        menu.addItem(&item);
+    }
 }

@@ -32,6 +32,8 @@ mod sha256_hex;
 mod svg_text;
 mod table_assets;
 mod table_span;
+mod text_index;
+mod text_span;
 mod theme_vocab;
 pub mod visual_primitives;
 
@@ -50,8 +52,8 @@ pub use compositing::*;
 pub use content_hash::{hash_content, hash_manifest_semantic};
 pub use engine_identity::{engine_commit_sha, engine_version};
 pub use hit_test::{
-    box_contains, clusters_usable, collect_boxes, hit_char_range, hit_geometry, hit_layout,
-    hit_page, semantic_ids, with_text_range, Hit,
+    box_contains, clusters_usable, collect_boxes, hit_char_range, hit_geometry, hit_glyph,
+    hit_layout, hit_page, semantic_ids, with_text_range, Hit,
 };
 pub use layout_hints::*;
 
@@ -100,6 +102,11 @@ pub use table_assets::{
 };
 pub use table_span::{
     table_cell_colspan, table_row_cover, table_row_slots, table_rows_on_page, TableCellSlot,
+};
+pub use text_index::{byte_at_char, BytePos, CharPos};
+pub use text_span::{
+    commit_text_modifiers, delete_text_bytes, delete_text_bytes_raw, insert_text_bytes,
+    insert_text_bytes_raw, TextPos,
 };
 pub use theme_vocab::ThemeVocab;
 pub use visual_primitives::*;

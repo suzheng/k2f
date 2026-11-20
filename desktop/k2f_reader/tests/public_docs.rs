@@ -10,8 +10,8 @@ use common::docs::{
 #[test]
 fn status_lists_k2f_reader_in_preview() {
     let status = read_repo("docs/guide/status.md");
-    let preview = markdown_section(&status, "## Preview")
-        .expect("status.md must have a Preview section");
+    let preview =
+        markdown_section(&status, "## Preview").expect("status.md must have a Preview section");
     assert!(
         preview.contains("k2f_reader"),
         "k2f_reader belongs under Preview (packaged builds on /download)"
@@ -36,8 +36,8 @@ fn status_links_desktop_readme() {
 fn status_does_not_claim_signed_desktop_binary() {
     let status = read_repo("docs/guide/status.md");
     assert_not_packaged_binary("docs/guide/status.md", &status);
-    let shipped =
-        markdown_section(&status, "## Shipped in 0.3.x").expect("status.md must list shipped 0.3.x");
+    let shipped = markdown_section(&status, "## Shipped in 0.3.x")
+        .expect("status.md must list shipped 0.3.x");
     assert!(
         !shipped.contains("k2f_reader") && !shipped.contains("k2f-reader"),
         "native reader is preview-quality installers, not listed under Shipped in 0.3.x body"

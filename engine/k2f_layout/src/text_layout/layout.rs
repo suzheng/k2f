@@ -1,4 +1,5 @@
 use crate::layout_context::SizeConstraint;
+use crate::stage_time::{time_stage, OpenStageClock};
 use crate::LayoutContext;
 use k2f_core::{Modifier, Pt};
 
@@ -22,6 +23,29 @@ pub fn tag_node(err: String, id: &str, role: &str) -> String {
 /// - Applies `modifiers`: splits text into deterministic styled runs.
 /// - Applies deterministic wrapping: hard newlines and word-boundary wrapping.
 pub fn layout_text(
+    text: &str,
+    role: &str,
+    variant: Option<&str>,
+    modifiers: &[Modifier],
+    constraint: SizeConstraint,
+    ctx: &LayoutContext,
+) -> Result<TextLayout, String> {
+    crate::session::remember(
+        ctx,
+        text,
+        role,
+        variant,
+        modifiers,
+        Some(constraint.max.width.0),
+        || {
+            time_stage(&ctx.phases, OpenStageClock::add_text, || {
+                layout_text_untimed(text, role, variant, modifiers, constraint, ctx)
+            })
+        },
+    )
+}
+
+fn layout_text_untimed(
     text: &str,
     role: &str,
     variant: Option<&str>,

@@ -24,6 +24,10 @@ use super::stack::{content_height, hit_index, origin_y, page_at_scroll, page_top
 use super::zoom::scroll_to_keep_anchor;
 use crate::copy::{slices_at, span_contains, CopyPayload, RectPt};
 use crate::AppState;
+
+mod body;
+mod idle;
+mod word;
 use anyhow::Context;
 use k2f_paint::OFFICIAL_PNG_SCALE;
 use std::path::{Path, PathBuf};
@@ -90,6 +94,26 @@ pub struct Session {
     zoom_changed_at: Option<Instant>,
     /// Disk copy is newer and unsaved form values blocked an automatic reload.
     disk_newer: bool,
+    /// In-place State A. Absent until Edit is entered.
+    body: Option<k2f_edit::EditSession>,
+    /// Caret where the current pointer drag started.
+    body_press: Option<k2f_edit::Caret>,
+    /// Page bitmaps come from the edit session, not the lock on disk.
+    body_raster: bool,
+    /// Page index of the painted stack. The lock's page index cannot pass the old page count.
+    nav_page: usize,
+    /// Open word-menu tab. Absent until a tab is clicked while editing.
+    word_menu: Option<super::commands::MenuTab>,
+    find_query: String,
+    link_url: String,
+    notice: Option<String>,
+    /// Export PNG was chosen. The window picks a path.
+    export_request: bool,
+    /// Relayout count already compared with `compile_outcome`.
+    /// `None` means this session has not been checked, including count 0.
+    geometry_checked: Option<u64>,
+    /// Relayout count being waited on, and when that count was first seen.
+    geometry_quiet: Option<(u64, Instant)>,
 }
 
 impl Session {
@@ -124,6 +148,17 @@ impl Session {
             staged_save: None,
             zoom_changed_at: None,
             disk_newer: false,
+            body: None,
+            body_press: None,
+            body_raster: false,
+            nav_page: 0,
+            word_menu: None,
+            find_query: String::new(),
+            link_url: String::new(),
+            notice: None,
+            export_request: false,
+            geometry_checked: None,
+            geometry_quiet: None,
         }
     }
 
@@ -161,6 +196,7 @@ impl Session {
         if app.page_count() > 0 {
             app.set_page(page.min(app.page_count() - 1));
         }
+        self.nav_page = app.page();
         self.app = Some(app);
         self.open_error = None;
         self.clear_drag();
@@ -176,6 +212,10 @@ impl Session {
         self.reset_text_box();
         self.node_clipboard = None;
         self.disk_newer = false;
+        self.body = None;
+        self.body_press = None;
+        self.body_raster = false;
+        self.clear_geometry_wait();
         self.reload_pages()?;
         self.clamp_scroll();
         self.sync_page();
@@ -234,6 +274,11 @@ impl Session {
         self.popover_press = None;
         self.reset_text_box();
         self.node_clipboard = None;
+        self.body = None;
+        self.body_press = None;
+        self.body_raster = false;
+        self.clear_geometry_wait();
+        self.nav_page = 0;
         self.reload_pages()?;
         let (w, h) = self.scaled_size();
         self.win_w = w;
@@ -399,26 +444,46 @@ impl Session {
         let view_h = self.viewport_h();
         self.scroll_y = clamp_scroll(tops[page], self.content_height(), view_h);
         self.clear_drag();
+        self.nav_page = page;
         if let Some(app) = self.app.as_mut() {
             app.set_page(page);
+        }
+    }
+
+    fn visible_page(&self) -> usize {
+        if self.body_raster {
+            self.nav_page
+        } else {
+            self.app
+                .as_ref()
+                .map(|app| app.page())
+                .unwrap_or(self.nav_page)
+        }
+    }
+
+    fn visible_page_count(&self) -> usize {
+        if self.body_raster {
+            self.pages.len()
+        } else {
+            self.app
+                .as_ref()
+                .map(|app| app.page_count())
+                .unwrap_or(self.pages.len())
         }
     }
 
     pub fn apply(&mut self, action: Action) -> Option<CopyPayload> {
         match action {
             Action::PrevPage => {
-                let page = self.app.as_ref()?.page();
+                let page = self.visible_page();
                 if page > 0 {
                     self.jump_to_page(page - 1);
                 }
                 None
             }
             Action::NextPage => {
-                let (page, count) = {
-                    let app = self.app.as_ref()?;
-                    (app.page(), app.page_count())
-                };
-                if page + 1 < count {
+                let page = self.visible_page();
+                if page + 1 < self.visible_page_count() {
                     self.jump_to_page(page + 1);
                 }
                 None
@@ -455,7 +520,16 @@ impl Session {
                 discard_dialog::hit_at(true, self.win_w, self.win_h, x, y, self.scale);
             return;
         }
+        let show_save = self.show_save_button();
+        let editing = self.edit.is_editing();
         let app = self.app.as_ref().expect("document");
+        if let Some(hit) = self.word_hit(x, y) {
+            self.pressed = Some(hit);
+            return;
+        }
+        if self.word_menu.is_some() {
+            self.word_menu = None;
+        }
         if in_chrome(
             app,
             self.win_w,
@@ -464,7 +538,7 @@ impl Session {
             y,
             self.scale,
             self.export_menu_open,
-            self.edit.is_editing(),
+            editing,
         ) {
             self.pressed = chrome_hit_at(
                 app,
@@ -474,7 +548,8 @@ impl Session {
                 y,
                 self.scale,
                 self.export_menu_open,
-                self.edit.is_editing(),
+                editing,
+                show_save,
             );
             return;
         }
@@ -506,9 +581,13 @@ impl Session {
                     .unwrap_or_default();
                 if let Some(field) = hit_field(&fields, &views, x, y) {
                     self.edit.clear_popover();
+                    self.clear_body_caret();
                     self.fill.click(field);
                     return;
                 }
+            }
+            if self.press_body_caret(x, y) {
+                return;
             }
         }
         let views = self.all_views(self.win_w, self.win_h);
@@ -542,21 +621,31 @@ impl Session {
             self.drag_text_resize(y);
             return true;
         }
+        if self.body_press.is_some() {
+            self.drag_to = Some((x, y));
+            self.extend_body_drag(x, y);
+            return true;
+        }
         if self.drag_from.is_some() {
             self.drag_to = Some((x, y));
             return true;
         }
+        let show_save = self.show_save_button();
+        let editing = self.edit.is_editing();
         let app = self.app.as_ref().expect("document");
-        let next = chrome_hit_at(
-            app,
-            self.win_w,
-            self.win_h,
-            x,
-            y,
-            self.scale,
-            self.export_menu_open,
-            self.edit.is_editing(),
-        );
+        let next = self.word_hit(x, y).or_else(|| {
+            chrome_hit_at(
+                app,
+                self.win_w,
+                self.win_h,
+                x,
+                y,
+                self.scale,
+                self.export_menu_open,
+                editing,
+                show_save,
+            )
+        });
         if next != self.hover {
             self.hover = next;
             true
@@ -579,7 +668,21 @@ impl Session {
             }
             return None;
         }
+        if let Some(hit) = self.pressed {
+            if word::is_word(hit) {
+                let same = self.chrome_hit(x, y) == Some(hit);
+                self.pressed = None;
+                if same {
+                    self.accept_word(hit);
+                }
+                return None;
+            }
+        }
         if self.app.is_none() || self.pdf_dialog.open || self.pressed.is_some() {
+            return None;
+        }
+        if self.body_press.is_some() {
+            self.finish_body_pointer(x, y);
             return None;
         }
         let from = self.drag_from.take()?;
@@ -613,17 +716,11 @@ impl Session {
         let now = if self.app.is_none() {
             empty::hit(self.win_w, self.win_h, x, y, self.scale)
         } else {
-            chrome_hit_at(
-                self.app.as_ref()?,
-                self.win_w,
-                self.win_h,
-                x,
-                y,
-                self.scale,
-                self.export_menu_open,
-                self.edit.is_editing(),
-            )
+            self.chrome_hit(x, y)
         };
+        if word::is_word(pressed) && now == Some(pressed) {
+            self.accept_word(pressed);
+        }
         (now == Some(pressed)).then_some(pressed)
     }
 
@@ -724,19 +821,23 @@ impl Session {
         if self.app.as_ref().is_some_and(|a| a.has_form_fields()) {
             self.fill.set_filling(true);
         }
+        if self.body.is_none() {
+            if let Err(err) = self.open_body() {
+                self.edit.set_error(format!("{err:#}"));
+            }
+        }
     }
 
     pub fn chrome_hit(&self, x: f64, y: f64) -> Option<ChromeHit> {
+        if let Some(hit) = self.word_hit(x, y) {
+            return Some(hit);
+        }
+        let show_save = self.show_save_button();
+        let editing = self.edit.is_editing();
+        let menu = self.export_menu_open;
         let app = self.app.as_ref()?;
         chrome_hit_at(
-            app,
-            self.win_w,
-            self.win_h,
-            x,
-            y,
-            self.scale,
-            self.export_menu_open,
-            self.edit.is_editing(),
+            app, self.win_w, self.win_h, x, y, self.scale, menu, editing, show_save,
         )
     }
 
@@ -829,6 +930,14 @@ impl Session {
     }
 
     pub fn type_text(&mut self, text: &str) {
+        if self.edit.popover().is_some() || self.fill.active().is_some() {
+            self.fill_insert(text);
+            return;
+        }
+        if self.body_keys() {
+            self.insert_body_text(text);
+            return;
+        }
         self.fill_insert(text);
     }
 
@@ -1100,8 +1209,11 @@ impl Session {
         }
         if let Some(pop) = self.edit.popover_mut() {
             pop.set_preedit(preedit);
-        } else {
+        } else if self.fill.active().is_some() {
             self.fill.set_preedit(preedit);
+        } else if self.body_keys() {
+            self.set_body_preedit(preedit);
+            return;
         }
         self.reveal_text_caret();
     }
@@ -1112,8 +1224,11 @@ impl Session {
         }
         if let Some(pop) = self.edit.popover_mut() {
             pop.commit_ime(text);
-        } else {
+        } else if self.fill.active().is_some() {
             self.fill.commit_ime(text);
+        } else if self.body_keys() {
+            self.commit_body_ime(text);
+            return;
         }
         self.reveal_text_caret();
     }
@@ -1121,8 +1236,10 @@ impl Session {
     pub fn fill_cancel_ime(&mut self) {
         if let Some(pop) = self.edit.popover_mut() {
             pop.cancel_ime();
-        } else {
+        } else if self.fill.active().is_some() {
             self.fill.cancel_ime();
+        } else {
+            self.cancel_body_preedit();
         }
     }
 
@@ -1144,6 +1261,9 @@ impl Session {
     /// The popover must report one: macOS only delivers typed text while IME is allowed.
     pub fn ime_cursor_area(&self) -> Option<(f64, f64, f64, f64)> {
         if let Some(area) = self.popover_ime_area() {
+            return Some(area);
+        }
+        if let Some(area) = self.body_ime_area() {
             return Some(area);
         }
         let active = self.fill.active()?;
@@ -1228,6 +1348,9 @@ impl Session {
     }
 
     pub fn active_copy(&self) -> Option<CopyPayload> {
+        if let Some(payload) = self.body_copy() {
+            return Some(payload);
+        }
         let page = self.selection_page?;
         let (ax, ay) = self.sel_from?;
         let (bx, by) = self.sel_to?;
@@ -1292,6 +1415,7 @@ impl Session {
             }
         }
         self.paint_popover(&mut buf, win_w, win_h);
+        self.paint_body_chrome(&mut buf, win_w, win_h);
         draw_scrollbar(
             &mut buf,
             win_w,
@@ -1312,12 +1436,15 @@ impl Session {
                 pressed: self.pressed,
                 export_menu_open: self.export_menu_open,
                 editing: self.edit.is_editing(),
-                dirty: self.fill.is_dirty(),
+                dirty: self.fill.is_dirty() || self.body_dirty(),
+                show_save: self.show_save_button(),
                 disk_newer: self.disk_newer,
                 note: self.edit.error().map(str::to_string),
+                page_label: self.painted_page_label(),
             },
             self.scale,
         );
+        self.paint_word_menu(&mut buf, win_w, win_h);
         discard_dialog::draw(&mut buf, win_w, win_h, &self.discard_prompt, self.scale);
         draw_pdf_dialog(&mut buf, win_w, win_h, &self.pdf_dialog, self.scale);
         buf
@@ -1486,10 +1613,10 @@ impl Session {
             return;
         }
         self.fill.blur();
-        self.text_scroll_px = 0.0;
-        self.text_resize = None;
-        self.edit.show(&sel, page);
-        self.reveal_text_caret();
+        if sel.text.is_none() {
+            self.edit
+                .set_error("This version edits text nodes in place only.".into());
+        }
     }
 
     fn live_slices(&self, page: usize, view: &PageView) -> Vec<k2f_paint::TextSpan> {
@@ -1571,11 +1698,13 @@ impl Session {
                 }
                 continue;
             }
-            let Some(png) = self
-                .app
-                .as_ref()
-                .and_then(|a| a.render_page_png_at(page, bucket).ok())
-            else {
+            let Some(png) = (if self.body_raster {
+                self.body_page_png(page, bucket)
+            } else {
+                self.app
+                    .as_ref()
+                    .and_then(|a| a.render_page_png_at(page, bucket).ok())
+            }) else {
                 continue;
             };
             let Ok(img) = decode_png(&png) else {
@@ -1636,9 +1765,22 @@ impl Session {
             return;
         }
         let n = page_at_scroll(self.scroll_y, self.viewport_h(), &self.tops());
+        self.nav_page = n;
         if let Some(app) = self.app.as_mut() {
             app.set_page(n);
         }
+    }
+
+    fn painted_page_label(&self) -> Option<String> {
+        if !self.body_raster {
+            return None;
+        }
+        let count = self.pages.len();
+        if count == 0 {
+            return Some("Page —".to_string());
+        }
+        let page = self.nav_page.min(count - 1);
+        Some(format!("Page {} of {count}", page + 1))
     }
 
     fn view_at(&self, page: usize, win_w: u32, _win_h: u32) -> PageView {

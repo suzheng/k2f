@@ -218,6 +218,10 @@ impl EditState {
         self.error = Some(msg);
     }
 
+    pub fn clear_error(&mut self) {
+        self.error = None;
+    }
+
     pub fn enter(&mut self) {
         self.editing = true;
         self.error = None;

@@ -57,7 +57,7 @@ pub fn hit_char_range(node: &GeometryNode, x: Pt, y: Pt) -> Option<[usize; 2]> {
     if !clusters_usable(&node.glyphs) {
         return None;
     }
-    let glyph = glyph_at(node, x, y)?;
+    let glyph = hit_glyph(node, x, y)?;
     if glyph.cluster == GlyphPosition::CLUSTER_NOT_SOURCE {
         return None;
     }
@@ -71,7 +71,12 @@ pub fn clusters_usable(glyphs: &[GlyphPosition]) -> bool {
         .any(|g| g.cluster != 0 && g.cluster != GlyphPosition::CLUSTER_NOT_SOURCE)
 }
 
-fn glyph_at<'a>(node: &'a GeometryNode, x: Pt, y: Pt) -> Option<&'a GlyphPosition> {
+/// Glyph whose advance box contains `(x, y)`.
+///
+/// Decorative glyphs and zero-width glyphs are skipped. This does not choose
+/// an insertion point; callers that need the left or right half of the glyph
+/// do that themselves.
+pub fn hit_glyph<'a>(node: &'a GeometryNode, x: Pt, y: Pt) -> Option<&'a GlyphPosition> {
     for glyph in node.glyphs.iter().rev() {
         if glyph.cluster == GlyphPosition::CLUSTER_NOT_SOURCE {
             continue;

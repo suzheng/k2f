@@ -1,14 +1,16 @@
+use crate::stage_time::{CompileStageTimes, OpenStageClock, Tick};
 use crate::theme::Theme;
 use crate::{LayoutContext, LayoutEngine};
 use k2f_core::{
-    canonical_json_string, engine_commit_sha, engine_version, expand_manifest_tables_with_assets,
-    hash_appearance_binding, hash_manifest_semantic, normalize_manifest_nfc,
-    semantic_tree_needs_assets, validate_manifest_node_ids, validate_manifest_running_blocks,
+    canonical_json_string, engine_commit_sha, engine_version, hash_appearance_binding,
+    hash_manifest_semantic, validate_manifest_node_ids, validate_manifest_running_blocks,
     validate_semantic_tree, validate_semantic_tree_with_theme_vocab, AppearanceHashInput,
     AssetsMap, CanvasMode, LockFile, Manifest, PageConfig, Pt, SemanticNode, ThemeVocab,
 };
 use serde::Deserialize;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 pub fn compile_chunk(
     content_json: &str,
@@ -43,6 +45,12 @@ pub struct CompileOutcome {
     pub diags: Vec<crate::slack::LayoutDiag>,
 }
 
+/// `CompileOutcome` plus per-stage wall time. Geometry and render plan match `compile_outcome`.
+pub struct TimedCompile {
+    pub outcome: CompileOutcome,
+    pub stages: CompileStageTimes,
+}
+
 pub fn compile_manifest(
     manifest: Manifest,
     theme_json: &str,
@@ -53,33 +61,45 @@ pub fn compile_manifest(
 }
 
 pub fn compile_outcome(
-    mut manifest: Manifest,
+    manifest: Manifest,
     theme_json: &str,
     fonts: &BTreeMap<String, Vec<u8>>,
     assets: Option<&AssetsMap>,
 ) -> Result<CompileOutcome, String> {
+    Ok(compile_inner(manifest, theme_json, fonts, assets, false)?.outcome)
+}
+
+pub fn compile_outcome_timed(
+    manifest: Manifest,
+    theme_json: &str,
+    fonts: &BTreeMap<String, Vec<u8>>,
+    assets: Option<&AssetsMap>,
+) -> Result<TimedCompile, String> {
+    compile_inner(manifest, theme_json, fonts, assets, true)
+}
+
+fn compile_inner(
+    mut manifest: Manifest,
+    theme_json: &str,
+    fonts: &BTreeMap<String, Vec<u8>>,
+    assets: Option<&AssetsMap>,
+    record: bool,
+) -> Result<TimedCompile, String> {
     if !fonts.keys().any(|p| k2f_core::is_font_face_path(p)) {
         return Err("FONT_MISSING: package has no embedded fonts under assets/fonts/".to_string());
     }
 
+    let tick = Tick::start(record);
     let theme_value: serde_json::Value =
         serde_json::from_str(theme_json).map_err(|e| format!("Theme JSON error: {e}"))?;
     let theme: Theme = serde_json::from_value(theme_value.clone())
         .map_err(|e| format!("Theme JSON error: {e}"))?;
     let theme_vocab: ThemeVocab =
         serde_json::from_value(theme_value).map_err(|e| format!("Theme JSON error: {e}"))?;
+    let theme_parse = tick.elapsed();
 
-    if let Some(assets) = assets {
-        k2f_core::validate_svg_assets(assets)?;
-        manifest = expand_manifest_tables_with_assets(&manifest, assets)?;
-    } else if semantic_tree_needs_assets(&manifest.root) {
-        return Err(
-            "Asset-backed table data requires compile_chunk_with_assets (an explicit assets map)."
-                .to_string(),
-        );
-    }
-
-    normalize_manifest_nfc(&mut manifest);
+    let tick = Tick::start(record);
+    manifest = crate::session::prepare_manifest_for_layout(manifest, assets)?;
 
     validate_semantic_tree(&manifest.root).map_err(|e| format!("Content validation error: {e}"))?;
     validate_semantic_tree_with_theme_vocab(&manifest.root, &theme_vocab)
@@ -87,12 +107,29 @@ pub fn compile_outcome(
     validate_manifest_running_blocks(&manifest, &theme_vocab)
         .map_err(|e| format!("Content validation error: {e}"))?;
     validate_manifest_node_ids(&manifest).map_err(|e| format!("Content validation error: {e}"))?;
+    let nfc_validate = tick.elapsed();
 
+    let tick = Tick::start(record);
     let font_lib = crate::fonts::load_font_library(fonts)?;
     crate::fonts::validate_theme_fonts(&theme, &font_lib)?;
+    let font_library = tick.elapsed();
 
-    let ctx = LayoutContext::new(&font_lib, &theme);
+    let clock = record.then(|| Rc::new(RefCell::new(OpenStageClock::new())));
+    let mut ctx = LayoutContext::new(&font_lib, &theme);
+    ctx.phases = clock.clone();
+    let tick = Tick::start(record);
     let layout_result = LayoutEngine::layout(&manifest, &ctx)?;
+    let layout = tick.elapsed();
+
+    let mut stages = clock
+        .as_ref()
+        .map(|clock| clock.borrow().times)
+        .unwrap_or_default();
+    stages.theme_parse = theme_parse;
+    stages.nfc_validate = nfc_validate;
+    stages.font_library = font_library;
+    stages.layout = layout;
+
     let mut diags = crate::slack::layout_slack_diags(&manifest, &layout_result, &theme);
     diags.extend(crate::slack::content_overflow_diags(
         &manifest,
@@ -105,9 +142,16 @@ pub fn compile_outcome(
             &warning.unused_face,
         ));
     }
-    let render_plan = crate::render_plan::build_render_plan(&manifest, &layout_result, &theme)?;
 
+    let tick = Tick::start(record);
+    let render_plan = crate::render_plan::build_render_plan(&manifest, &layout_result, &theme)?;
+    stages.render_plan = tick.elapsed();
+
+    let tick = Tick::start(record);
     let content_hash = hash_manifest_semantic(&manifest);
+    stages.content_hash = tick.elapsed();
+
+    let tick = Tick::start(record);
     let appearance_hash = hash_appearance_binding(&AppearanceHashInput {
         content_hash: &content_hash,
         theme_json,
@@ -116,17 +160,21 @@ pub fn compile_outcome(
         engine_version: engine_version(),
         engine_commit_sha: engine_commit_sha(),
     })?;
+    stages.appearance_hash = tick.elapsed();
 
-    Ok(CompileOutcome {
-        lock: LockFile {
-            engine_version: engine_version().to_string(),
-            engine_commit_sha: engine_commit_sha().to_string(),
-            content_hash,
-            appearance_hash,
-            geometry: layout_result,
-            render_plan,
+    Ok(TimedCompile {
+        outcome: CompileOutcome {
+            lock: LockFile {
+                engine_version: engine_version().to_string(),
+                engine_commit_sha: engine_commit_sha().to_string(),
+                content_hash,
+                appearance_hash,
+                geometry: layout_result,
+                render_plan,
+            },
+            diags,
         },
-        diags,
+        stages,
     })
 }
 

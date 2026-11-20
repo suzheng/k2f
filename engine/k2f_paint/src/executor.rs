@@ -1,4 +1,4 @@
-use k2f_core::{GeometryNode, LockFile, PaintOp};
+use k2f_core::{GeometryNode, LayoutResult, LockFile, PaintOp, RenderPlan};
 use std::collections::{BTreeMap, HashMap};
 use tiny_skia::{Color, Pixmap};
 use ttf_parser::Face;
@@ -73,7 +73,23 @@ pub fn render_lockfile_page_rgb(
     }
     require_positive_scale(scale)?;
     let faces = load_faces(fonts)?;
-    let pixmap = render_lockfile_page_to_pixmap(lock, page_idx, scale, &faces, images)?;
+    rasterize_lockfile_page_rgb(lock, page_idx, scale, &faces, images)
+}
+
+/// Rasterize one page to RGB using faces already returned by [`load_faces`].
+/// Pixel bytes match [`render_lockfile_page_rgb`]. Font parsing is not included.
+pub fn rasterize_lockfile_page_rgb(
+    lock: &LockFile,
+    page_idx: usize,
+    scale: f32,
+    faces: &HashMap<String, Face<'_>>,
+    images: &BTreeMap<String, Vec<u8>>,
+) -> Result<(u32, u32, Vec<u8>), PaintError> {
+    if lock.has_unknown_paint_ops() {
+        return Err(PaintError::UnknownOp);
+    }
+    require_positive_scale(scale)?;
+    let pixmap = render_lockfile_page_to_pixmap(lock, page_idx, scale, faces, images)?;
     Ok((
         pixmap.width(),
         pixmap.height(),
@@ -108,6 +124,35 @@ pub fn render_lockfile_page_rgba(
         pixmap.height(),
         crate::rgb::pixmap_to_rgba8(&pixmap),
     ))
+}
+
+/// Paint one page of a session layout. Same pixels as the lock path for the same
+/// geometry, plan, fonts, and assets. No hash and no ZIP.
+pub fn render_layout_page_to_png(
+    geometry: &LayoutResult,
+    plan: &RenderPlan,
+    page_idx: usize,
+    scale: f32,
+    fonts: &BTreeMap<String, Vec<u8>>,
+    images: &BTreeMap<String, Vec<u8>>,
+) -> Result<Vec<u8>, PaintError> {
+    if k2f_core::render_plan_has_unknown_ops(plan) {
+        return Err(PaintError::UnknownOp);
+    }
+    require_positive_scale(scale)?;
+    let faces = load_faces(fonts)?;
+    let pixmap = render_layout_page_pixmap(
+        geometry,
+        plan,
+        page_idx,
+        scale,
+        &faces,
+        images,
+        Color::from_rgba8(255, 255, 255, 255),
+    )?;
+    pixmap
+        .encode_png()
+        .map_err(|e| PaintError::Png(e.to_string()))
 }
 
 pub fn render_lockfile_page_to_png(
@@ -150,13 +195,31 @@ fn render_lockfile_page_to_pixmap_clear(
     images: &BTreeMap<String, Vec<u8>>,
     clear: Color,
 ) -> Result<Pixmap, PaintError> {
-    let page = lock
-        .geometry
+    render_layout_page_pixmap(
+        &lock.geometry,
+        &lock.render_plan,
+        page_idx,
+        scale,
+        faces,
+        images,
+        clear,
+    )
+}
+
+fn render_layout_page_pixmap(
+    geometry: &LayoutResult,
+    plan: &RenderPlan,
+    page_idx: usize,
+    scale: f32,
+    faces: &HashMap<String, Face<'_>>,
+    images: &BTreeMap<String, Vec<u8>>,
+    clear: Color,
+) -> Result<Pixmap, PaintError> {
+    let page = geometry
         .pages
         .get(page_idx)
         .ok_or(PaintError::PageOutOfRange(page_idx))?;
-    let plan = lock
-        .render_plan
+    let plan = plan
         .pages
         .iter()
         .find(|p| p.index == page.index)

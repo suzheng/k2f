@@ -1,9 +1,38 @@
+use crate::stage_time::{time_stage, OpenStageClock};
 use crate::text_align::JustifyBudget;
 use crate::LayoutContext;
 use k2f_core::Pt;
 use k2f_text::{split_by_coverage, TextShaper};
 
 pub(crate) fn push_shaped_run(
+    glyphs: &mut Vec<k2f_core::GlyphPosition>,
+    text_runs: &mut Vec<k2f_core::TextGlyphRun>,
+    text: &str,
+    style: &crate::style::Style,
+    x_cursor: Pt,
+    y_cursor: Pt,
+    ctx: &LayoutContext,
+    char_origin: u32,
+    from_source: bool,
+    justify: Option<&mut JustifyBudget>,
+) -> Result<Pt, String> {
+    time_stage(&ctx.phases, OpenStageClock::add_glyph_place, || {
+        push_shaped_run_untimed(
+            glyphs,
+            text_runs,
+            text,
+            style,
+            x_cursor,
+            y_cursor,
+            ctx,
+            char_origin,
+            from_source,
+            justify,
+        )
+    })
+}
+
+fn push_shaped_run_untimed(
     glyphs: &mut Vec<k2f_core::GlyphPosition>,
     text_runs: &mut Vec<k2f_core::TextGlyphRun>,
     text: &str,

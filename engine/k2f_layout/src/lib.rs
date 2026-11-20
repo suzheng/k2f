@@ -17,8 +17,10 @@ pub mod pagination;
 mod render_plan;
 pub mod resolved_style;
 mod running_blocks;
+mod session;
 mod shape_run;
 mod slack;
+mod stage_time;
 pub mod style;
 mod table;
 mod table_pagination;
@@ -33,14 +35,23 @@ mod alignment_tests;
 mod slack_tests;
 
 pub use arrange::arrange_node;
-pub use compile::{compile_chunk_with_fonts, compile_manifest, compile_outcome, CompileOutcome};
+pub use compile::{
+    compile_chunk_with_fonts, compile_manifest, compile_outcome, compile_outcome_timed,
+    CompileOutcome, TimedCompile,
+};
+pub use fonts::{load_font_library, validate_theme_fonts};
 pub use k2f_core::AssetsMap;
 pub use layout_context::{LayoutContext, Point, Size, SizeConstraint};
 pub use list_style::*;
 pub use measure::measure_node;
 pub use pagination::Paginator;
 pub use resolved_style::*;
+pub use session::{
+    layout_prepared_manifest, layout_session, layout_with_memory, prepare_manifest_for_layout,
+    LayoutMemory, SessionLayout,
+};
 pub use slack::LayoutDiag;
+pub use stage_time::CompileStageTimes;
 pub use style::*;
 pub use text_layout::{layout_text, TextLayout};
 pub use theme::*;
@@ -106,6 +117,8 @@ impl LayoutEngine {
         let mut derived_ctx = LayoutContext::new(ctx.fonts, ctx.theme);
         derived_ctx.list_markers =
             crate::list_markers::derive_list_marker_map(&manifest.root, ctx.theme)?;
+        derived_ctx.phases = ctx.phases.clone();
+        derived_ctx.memory = ctx.memory.clone();
         let ctx = &derived_ctx;
 
         // PageConfig invariants are required for correct margin/pagination behavior.

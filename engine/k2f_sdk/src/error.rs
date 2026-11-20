@@ -64,6 +64,19 @@ impl From<NodeEditError> for AgentError {
                 INVALID_ARGUMENT,
                 format!("checkbox '{id}' value must be \"\" or \"true\""),
             ),
+            NodeEditError::NotCharBoundary { id, byte } => Self::new(
+                INVALID_ARGUMENT,
+                format!("byte {byte} is not a char boundary in '{id}'"),
+            ),
+            NodeEditError::ByteRange {
+                id,
+                start,
+                end,
+                len,
+            } => Self::new(
+                INVALID_ARGUMENT,
+                format!("byte range {start}..{end} is outside '{id}' (len {len})"),
+            ),
         }
     }
 }
