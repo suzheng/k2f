@@ -8,6 +8,30 @@ pub struct Raster {
 }
 
 impl Raster {
+    pub fn blank(width: u32, height: u32, color: u32) -> Self {
+        let n = width as usize * height as usize;
+        Self {
+            width,
+            height,
+            pixels: vec![color; n],
+        }
+    }
+
+    /// Straight RGB888, row-major. Short buffers are padded white.
+    pub fn from_rgb(width: u32, height: u32, rgb: &[u8]) -> Self {
+        let n = width as usize * height as usize;
+        let mut pixels = Vec::with_capacity(n);
+        for px in rgb.chunks_exact(3).take(n) {
+            pixels.push(xrgb(px[0], px[1], px[2]));
+        }
+        pixels.resize(n, 0x00FF_FFFF);
+        Self {
+            width,
+            height,
+            pixels,
+        }
+    }
+
     pub fn from_rgba(img: &RgbaImage) -> Self {
         let raw = img.as_raw();
         let mut pixels = Vec::with_capacity(raw.len() / 4);

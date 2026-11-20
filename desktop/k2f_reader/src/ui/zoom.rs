@@ -2,7 +2,8 @@
 //!
 //! View-scale only — does not recompile or re-layout the lock.
 
-use super::stack::{content_height, page_tops};
+use super::scroll::clamp_scroll;
+use super::stack::{content_height, origin_x, page_tops};
 
 /// AppKit / winit pinch: `delta` is relative magnification (`0` = no change).
 pub fn zoom_after_pinch(zoom: f32, delta: f64) -> f32 {
@@ -71,4 +72,35 @@ pub fn scroll_to_keep_anchor(
     }
     let (page, frac) = stack_anchor(cy, old_heights);
     content_y_from_anchor(page, frac, new_heights) - (focus_y - inset_y)
+}
+
+/// New `scroll_x` so the column fraction under `focus_x` stays fixed.
+///
+/// A focus in the side letterbox uses the column center, so zooming from the
+/// margin does not jump a fitted page to the left edge. The result is clamped;
+/// once the column fits, the caller centers it by treating scroll as zero.
+pub fn scroll_x_to_keep_focus(
+    old_scroll: f64,
+    focus_x: f64,
+    viewport_w: u32,
+    old_content_w: u32,
+    new_content_w: u32,
+) -> f64 {
+    if !focus_x.is_finite() || !old_scroll.is_finite() {
+        return old_scroll;
+    }
+    let old_span = f64::from(old_content_w).max(1.0);
+    let old_origin = origin_x(viewport_w, old_content_w, old_content_w, old_scroll);
+    let local = focus_x - old_origin;
+    let frac = if local < 0.0 || local > old_span {
+        0.5
+    } else {
+        local / old_span
+    };
+    let new_origin = focus_x - frac * f64::from(new_content_w);
+    clamp_scroll(
+        -new_origin,
+        f64::from(new_content_w),
+        f64::from(viewport_w),
+    )
 }

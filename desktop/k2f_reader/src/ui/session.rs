@@ -20,13 +20,17 @@ use super::pdf_dialog::{
 use super::popover::{self, anchor_rect, PopoverHit};
 use super::raster::{decode_png, Raster};
 use super::scroll::clamp_scroll;
-use super::stack::{content_height, hit_index, origin_y, page_at_scroll, page_tops, page_view};
-use super::zoom::scroll_to_keep_anchor;
+use super::stack::{
+    content_height, content_viewport_w, hit_index, origin_y, page_at_scroll, page_tops, page_view,
+};
+use super::zoom::{scroll_to_keep_anchor, scroll_x_to_keep_focus};
 use crate::copy::{slices_at, span_contains, CopyPayload, RectPt};
 use crate::AppState;
 
 mod body;
 mod idle;
+mod page_key;
+mod refresh;
 mod word;
 use anyhow::Context;
 use k2f_paint::OFFICIAL_PNG_SCALE;
@@ -64,6 +68,7 @@ pub struct Session {
     open_error: Option<String>,
     pages: Vec<PageSlot>,
     scroll_y: f64,
+    scroll_x: f64,
     win_w: u32,
     win_h: u32,
     drag_from: Option<(f64, f64)>,
@@ -102,6 +107,10 @@ pub struct Session {
     body_raster: bool,
     /// Page index of the painted stack. The lock's page index cannot pass the old page count.
     nav_page: usize,
+    /// Changed pages still showing the previous bitmap, visible ones first.
+    pending_pages: Vec<usize>,
+    /// Page to stay on while a deferred paint changes stack height. Cleared when the user scrolls.
+    paint_anchor: Option<usize>,
     /// Open word-menu tab. Absent until a tab is clicked while editing.
     word_menu: Option<super::commands::MenuTab>,
     find_query: String,
@@ -123,6 +132,7 @@ impl Session {
             open_error: None,
             pages: Vec::new(),
             scroll_y: 0.0,
+            scroll_x: 0.0,
             win_w: super::hud::DEFAULT_INNER_W,
             win_h: super::hud::DEFAULT_INNER_H,
             drag_from: None,
@@ -152,6 +162,8 @@ impl Session {
             body_press: None,
             body_raster: false,
             nav_page: 0,
+            pending_pages: Vec::new(),
+            paint_anchor: None,
             word_menu: None,
             find_query: String::new(),
             link_url: String::new(),
@@ -177,30 +189,34 @@ impl Session {
         self.load(&bytes)
     }
 
-    /// Replace the open lock from `bytes` without jumping back to the top.
-    /// Zoom, page, scroll, and copy/export format stay. Selection and unsaved
-    /// form values are dropped. A bad package leaves the current document.
+    /// Replace the open lock from `bytes` without leaving the page on screen.
+    /// Zoom, scroll, and copy/export format stay. Unchanged pages keep their
+    /// bitmaps. Changed pages stay up until [`Self::tick_page_paint`]. A bad
+    /// package leaves the current document.
     pub fn reload_bytes(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
-        let Some(current) = self.app.as_ref() else {
+        let Some(previous) = self.app.take() else {
             return self.load(bytes);
         };
-        let zoom = current.zoom();
-        let page = current.page();
-        let copy_format = current.copy_format();
-        let export_format = current.export_format();
+        let zoom = previous.zoom();
+        let page = previous.page();
+        let copy_format = previous.copy_format();
+        let export_format = previous.export_format();
         let scroll = self.scroll_y;
-        let mut app = AppState::open(bytes)?;
-        app.set_zoom(zoom);
-        app.set_copy_format(copy_format);
-        app.set_export_format(export_format);
-        if app.page_count() > 0 {
-            app.set_page(page.min(app.page_count() - 1));
+        let mut next = match AppState::open(bytes) {
+            Ok(app) => app,
+            Err(err) => {
+                self.app = Some(previous);
+                return Err(err);
+            }
+        };
+        next.set_zoom(zoom);
+        next.set_copy_format(copy_format);
+        next.set_export_format(export_format);
+        if next.page_count() > 0 {
+            next.set_page(page.min(next.page_count() - 1));
         }
-        self.nav_page = app.page();
-        self.app = Some(app);
         self.open_error = None;
         self.clear_drag();
-        self.scroll_y = scroll;
         self.hover = None;
         self.pressed = None;
         self.export_menu_open = false;
@@ -212,13 +228,12 @@ impl Session {
         self.reset_text_box();
         self.node_clipboard = None;
         self.disk_newer = false;
+        self.clear_geometry_wait();
+        self.app = Some(next);
+        self.adopt_open(previous.doc(), page, scroll);
         self.body = None;
         self.body_press = None;
         self.body_raster = false;
-        self.clear_geometry_wait();
-        self.reload_pages()?;
-        self.clamp_scroll();
-        self.sync_page();
         Ok(())
     }
 
@@ -264,6 +279,7 @@ impl Session {
         self.open_error = None;
         self.clear_drag();
         self.scroll_y = 0.0;
+        self.scroll_x = 0.0;
         self.hover = None;
         self.pressed = None;
         self.export_menu_open = false;
@@ -326,6 +342,10 @@ impl Session {
         self.scroll_y
     }
 
+    pub fn scroll_x(&self) -> f64 {
+        self.scroll_x
+    }
+
     pub fn page_view(&self, win_w: u32, win_h: u32) -> PageView {
         self.view_at(
             self.app.as_ref().map(|a| a.page()).unwrap_or(0),
@@ -360,23 +380,42 @@ impl Session {
     }
 
     /// Continuous UI zoom. Layout updates immediately; display paint is debounced.
+    ///
+    /// Buttons and keys keep the column point at the viewport center. They do
+    /// not anchor vertically — that residual-scroll path is for the cursor.
     pub fn set_zoom(&mut self, z: f32) {
-        self.set_zoom_about(z, None);
+        let x = self.viewport_focus_x();
+        self.set_zoom_about(z, Some(x), None);
     }
 
-    /// Zoom while keeping the document point under `focus_y` (window Y) fixed.
-    pub fn set_zoom_about(&mut self, z: f32, focus_y: Option<f64>) {
+    /// Zoom while keeping the document point under the focus fixed.
+    ///
+    /// `focus_x` / `focus_y` are window coordinates. Either axis may be absent.
+    pub fn set_zoom_about(&mut self, z: f32, focus_x: Option<f64>, focus_y: Option<f64>) {
         if self.app.is_none() {
             return;
         }
         let old_heights = self.scaled_heights();
+        let old_width = self.content_width();
         let old_scroll = self.scroll_y;
+        let old_scroll_x = self.scroll_x;
         let inset = f64::from(self.inset_y());
+        let viewport_w = self.viewport_w();
         {
             let app = self.app.as_mut().expect("checked above");
             app.set_zoom(z);
         }
+        self.paint_anchor = None;
         self.note_zoom_changed();
+        if let Some(fx) = focus_x {
+            self.scroll_x = scroll_x_to_keep_focus(
+                old_scroll_x,
+                fx,
+                viewport_w,
+                old_width,
+                self.content_width(),
+            );
+        }
         if let Some(fy) = focus_y {
             let new_heights = self.scaled_heights();
             self.scroll_y =
@@ -384,6 +423,11 @@ impl Session {
         }
         self.clamp_scroll();
         self.sync_page();
+    }
+
+    /// Window X at the center of the page stage (stepped zoom).
+    pub fn viewport_focus_x(&self) -> f64 {
+        f64::from(self.viewport_w()) * 0.5
     }
 
     /// Window Y at the vertical center of the page viewport (for stepped zoom).
@@ -426,28 +470,26 @@ impl Session {
         if self.app.is_none() {
             return;
         }
+        self.paint_anchor = None;
         self.close_export_menu();
         self.scroll_y += dy;
         self.clamp_scroll();
         self.sync_page();
     }
 
-    pub fn jump_to_page(&mut self, page: usize) {
+    pub fn scroll_by_x(&mut self, dx: f64) {
         if self.app.is_none() {
             return;
         }
+        self.paint_anchor = None;
         self.close_export_menu();
-        let tops = self.tops();
-        if page >= tops.len() {
-            return;
-        }
-        let view_h = self.viewport_h();
-        self.scroll_y = clamp_scroll(tops[page], self.content_height(), view_h);
-        self.clear_drag();
-        self.nav_page = page;
-        if let Some(app) = self.app.as_mut() {
-            app.set_page(page);
-        }
+        self.scroll_x += dx;
+        self.clamp_scroll();
+    }
+
+    pub fn jump_to_page(&mut self, page: usize) {
+        self.paint_anchor = None;
+        self.place_on_page(page);
     }
 
     fn visible_page(&self) -> usize {
@@ -1641,19 +1683,14 @@ impl Session {
 
     fn reload_pages(&mut self) -> anyhow::Result<()> {
         self.pages.clear();
+        self.pending_pages.clear();
+        self.paint_anchor = None;
         self.zoom_changed_at = None;
-        let Some(app) = self.app.as_ref() else {
-            return Ok(());
-        };
-        for i in 0..app.page_count() {
-            match app.render_page_png(i) {
-                Ok(png) => {
-                    self.pages
-                        .push(PageSlot::from_baseline(Raster::from_rgba(&decode_png(
-                            &png,
-                        )?)))
-                }
-                Err(_) => break,
+        let count = self.app.as_ref().map(|app| app.page_count()).unwrap_or(0);
+        for i in 0..count {
+            match self.paint_baseline(i) {
+                Some(slot) => self.pages.push(slot),
+                None => break,
             }
         }
         Ok(())
@@ -1729,6 +1766,22 @@ impl Session {
             .collect()
     }
 
+    fn content_width(&self) -> u32 {
+        let z = self.app.as_ref().map(|a| a.zoom()).unwrap_or(1.0);
+        self.pages
+            .iter()
+            .map(|p| {
+                let (bw, bh) = p.layout_size();
+                super::coords::scaled_png_size(bw, bh, z).0
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn viewport_w(&self) -> u32 {
+        content_viewport_w(self.win_w)
+    }
+
     fn tops(&self) -> Vec<f64> {
         page_tops(&self.scaled_heights())
     }
@@ -1758,6 +1811,11 @@ impl Session {
 
     fn clamp_scroll(&mut self) {
         self.scroll_y = clamp_scroll(self.scroll_y, self.content_height(), self.viewport_h());
+        self.scroll_x = clamp_scroll(
+            self.scroll_x,
+            f64::from(self.content_width()),
+            f64::from(self.viewport_w()),
+        );
     }
 
     fn sync_page(&mut self) {
@@ -1796,6 +1854,8 @@ impl Session {
             ph,
             zoom,
             origin_y(page, &self.tops(), self.scroll_y, f64::from(self.inset_y())),
+            self.content_width(),
+            self.scroll_x,
         )
     }
 

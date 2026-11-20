@@ -44,11 +44,41 @@ pub fn origin_y(page: usize, tops: &[f64], scroll_y: f64, inset_y: f64) -> f64 {
     inset_y + tops.get(page).copied().unwrap_or(0.0) - scroll_y
 }
 
-pub fn page_view(win_w: u32, png_w: u32, png_h: u32, zoom: f32, origin_y: f64) -> PageView {
+/// Width of the page stage. The vertical scrollbar stays on the right.
+pub fn content_viewport_w(win_w: u32) -> u32 {
+    win_w.saturating_sub(super::hud::SCROLLBAR_WIDTH)
+}
+
+/// Window X of a sheet inside the content column.
+///
+/// `content_w` is the widest scaled page. A narrower sheet stays centered in
+/// that column. When the column fits the viewport, it is centered and
+/// `scroll_x` is unused. When it does not, `scroll_x == 0` shows the left
+/// edge and the clamp maximum shows the right edge.
+pub fn origin_x(viewport_w: u32, page_w: u32, content_w: u32, scroll_x: f64) -> f64 {
+    let vw = f64::from(viewport_w);
+    let pw = f64::from(page_w);
+    let cw = f64::from(content_w).max(pw);
+    let column_x = if cw <= vw {
+        (vw - cw) * 0.5
+    } else {
+        -scroll_x
+    };
+    column_x + (cw - pw) * 0.5
+}
+
+pub fn page_view(
+    win_w: u32,
+    png_w: u32,
+    png_h: u32,
+    zoom: f32,
+    origin_y: f64,
+    content_w: u32,
+    scroll_x: f64,
+) -> PageView {
     let (sw, _) = scaled_png_size(png_w, png_h, zoom);
-    let content_w = win_w.saturating_sub(super::hud::SCROLLBAR_WIDTH);
     PageView {
-        origin_x: (f64::from(content_w) - f64::from(sw)) * 0.5,
+        origin_x: origin_x(content_viewport_w(win_w), sw, content_w, scroll_x),
         origin_y,
         zoom,
         png_w,

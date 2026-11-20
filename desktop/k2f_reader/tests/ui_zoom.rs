@@ -2,8 +2,8 @@ mod common;
 
 use common::published_invoice_bytes;
 use k2f_reader::ui::{
-    content_y_from_anchor, content_y_under, scroll_to_keep_anchor, stack_anchor,
-    zoom_after_ctrl_wheel, zoom_after_pinch, Action, Session, LINE_PX, PAGE_GAP,
+    content_viewport_w, content_y_from_anchor, content_y_under, scroll_to_keep_anchor,
+    stack_anchor, zoom_after_ctrl_wheel, zoom_after_pinch, Action, Session, LINE_PX, PAGE_GAP,
 };
 use k2f_reader::AppState;
 
@@ -83,18 +83,104 @@ fn published_invoice_pinch_keeps_focus_point() {
     let before_scroll = session.scroll_y();
     assert!((session.app().unwrap().zoom() - 1.0).abs() < 1e-6);
 
-    session.set_zoom_about(zoom_after_pinch(1.0, 0.5), Some(focus_y));
+    session.set_zoom_about(
+        zoom_after_pinch(1.0, 0.5),
+        Some(session.viewport_focus_x()),
+        Some(focus_y),
+    );
     assert!((session.app().unwrap().zoom() - 1.5).abs() < 1e-5);
     assert!(
         session.scroll_y() > before_scroll,
         "zooming in mid-document should increase scroll_y to hold the anchor"
     );
 
-    session.set_zoom_about(1.0, Some(focus_y));
+    session.set_zoom_about(1.0, Some(session.viewport_focus_x()), Some(focus_y));
     assert!(
         (session.scroll_y() - before_scroll).abs() < 2.0,
         "zoom out to 1.0 should restore scroll (~{}), got {}",
         before_scroll,
         session.scroll_y()
+    );
+}
+
+#[test]
+fn published_invoice_wide_page_pans_to_both_edges() {
+    let mut session = Session::new(AppState::open(&published_invoice_bytes()).unwrap()).unwrap();
+    let (w, h) = session.scaled_size();
+    session.set_window_size(w, h);
+    session.set_zoom(3.0);
+
+    session.scroll_by_x(-1.0e9);
+    assert!(
+        session.scroll_x().abs() < 1e-6,
+        "left pan clamps at 0, got {}",
+        session.scroll_x()
+    );
+    let view = session.page_view(w, h);
+    assert!(
+        view.origin_x.abs() < 1.0,
+        "scroll 0 puts the left edge on the stage, origin {}",
+        view.origin_x
+    );
+    let (page_w, _) = view.scaled_size();
+    session.scroll_by_x(1.0e9);
+    let view = session.page_view(w, h);
+    let viewport = f64::from(content_viewport_w(w));
+    let right = view.origin_x + f64::from(page_w);
+    assert!(
+        (right - viewport).abs() < 1.0,
+        "max scroll puts the right edge on the stage, right {right} viewport {viewport}"
+    );
+    assert!(session.scroll_x() > 0.0);
+
+    session.set_zoom(1.0);
+    session.set_window_size(w + 480, h);
+    session.scroll_by_x(500.0);
+    assert!(
+        session.scroll_x().abs() < 1e-9,
+        "a page that fits does not pan, scroll_x {}",
+        session.scroll_x()
+    );
+    let view = session.page_view(w + 480, h);
+    assert!(
+        view.origin_x > 100.0,
+        "fitted page stays centered, origin {}",
+        view.origin_x
+    );
+}
+
+#[test]
+fn published_invoice_zoom_keeps_horizontal_focus_then_recenters() {
+    let mut session = Session::new(AppState::open(&published_invoice_bytes()).unwrap()).unwrap();
+    let (w, h) = session.scaled_size();
+    session.set_window_size(w, h);
+    let view = session.page_view(w, h);
+    let (page_w, _) = view.scaled_size();
+    let focus_x = view.origin_x + f64::from(page_w) * 0.25;
+    let frac = (focus_x - view.origin_x) / f64::from(page_w);
+
+    session.set_zoom_about(3.0, Some(focus_x), None);
+    let view = session.page_view(w, h);
+    let (page_w, _) = view.scaled_size();
+    let frac2 = (focus_x - view.origin_x) / f64::from(page_w);
+    assert!(
+        (frac - frac2).abs() < 1e-6,
+        "page fraction under the focus moved from {frac} to {frac2}"
+    );
+
+    session.scroll_by_x(-1.0e9);
+    session.set_zoom(1.0);
+    assert!(
+        session.scroll_x().abs() < 1e-6,
+        "fitting zoom clears horizontal pan, got {}",
+        session.scroll_x()
+    );
+    let view = session.page_view(w, h);
+    let (page_w, _) = view.scaled_size();
+    let expected = (f64::from(content_viewport_w(w)) - f64::from(page_w)) * 0.5;
+    assert!(
+        (view.origin_x - expected).abs() < 1.0,
+        "origin {} expected {expected}",
+        view.origin_x
     );
 }

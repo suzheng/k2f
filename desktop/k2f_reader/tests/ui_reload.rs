@@ -107,3 +107,84 @@ fn reload_from_a_rewritten_invoice_file() {
     assert_eq!(session.app().unwrap().title(), "FROM DISK");
     assert!((session.app().unwrap().zoom() - 1.25).abs() < 1e-6);
 }
+
+fn page_samples(session: &Session, page: usize) -> Vec<u32> {
+    let mut out = Vec::new();
+    let mut y = 0u32;
+    while session.official_pixel_at(page, 0, y).is_some() {
+        let mut x = 0u32;
+        while let Some(px) = session.official_pixel_at(page, x, y) {
+            out.push(px);
+            x += 4;
+        }
+        y += 4;
+    }
+    out
+}
+
+fn recolor_page_zero(bytes: &[u8]) -> Vec<u8> {
+    common::pack_with_tampered_lock(bytes, |lock| {
+        let plan = lock
+            .render_plan
+            .pages
+            .iter_mut()
+            .find(|page| page.index == 0)
+            .expect("page 0 plan");
+        for op in &mut plan.ops {
+            if let k2f_core::PaintOp::DrawText { runs, .. } = op {
+                if let Some(run) = runs.first_mut() {
+                    run.style.color = "#FF00AA".into();
+                    return;
+                }
+            }
+        }
+        panic!("page 0 has no text run");
+    })
+}
+
+#[test]
+fn reload_keeps_the_open_page_when_pages_are_unchanged() {
+    let bytes = common::published_invoice_bytes();
+    let mut session = Session::empty();
+    session.load(&bytes).unwrap();
+    let last = session.app().unwrap().page_count() - 1;
+    assert!(last >= 1, "published invoice is more than one page");
+    session.jump_to_page(last);
+    session.scroll_by(40.0);
+    let page = session.app().unwrap().page();
+    let scroll = session.scroll_y();
+    let pixel = session.official_pixel_at(last, 48, 48);
+    assert!(pixel.is_some());
+
+    session.reload_bytes(&retitled(&bytes, "RELOADED INVOICE")).unwrap();
+
+    assert_eq!(session.app().unwrap().page(), page);
+    assert!((session.scroll_y() - scroll).abs() < 1.0);
+    assert_eq!(session.pending_page_paints(), 0);
+    assert_eq!(session.official_pixel_at(last, 48, 48), pixel);
+}
+
+#[test]
+fn reload_repaints_only_the_changed_page() {
+    let bytes = common::published_invoice_bytes();
+    let mut session = Session::empty();
+    session.load(&bytes).unwrap();
+    let last = session.app().unwrap().page_count() - 1;
+    session.jump_to_page(last);
+    let last_pixels = page_samples(&session, last);
+    let page0 = page_samples(&session, 0);
+
+    session.reload_bytes(&recolor_page_zero(&bytes)).unwrap();
+
+    assert_eq!(session.app().unwrap().page(), last);
+    assert_eq!(session.pending_page_paints(), 1);
+    assert_eq!(page_samples(&session, last), last_pixels);
+    assert_eq!(page_samples(&session, 0), page0);
+
+    while session.pending_page_paints() > 0 {
+        assert!(session.tick_page_paint());
+    }
+    assert_eq!(session.app().unwrap().page(), last);
+    assert_eq!(page_samples(&session, last), last_pixels);
+    assert_ne!(page_samples(&session, 0), page0);
+}

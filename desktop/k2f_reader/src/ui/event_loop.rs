@@ -230,7 +230,8 @@ impl Gui {
         let disk = self.disk.wake_at(now, active);
         let lod = self.session.display_wake_at();
         let geometry = self.session.geometry_wake_at();
-        match [lod, disk, geometry].into_iter().flatten().min() {
+        let pages = self.session.page_paint_wake_at();
+        match [lod, disk, geometry, pages].into_iter().flatten().min() {
             Some(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
             None => event_loop.set_control_flow(ControlFlow::Wait),
         }
@@ -505,7 +506,10 @@ impl ApplicationHandler<Wake> for Gui {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.drain_os_open();
         self.poll_disk();
-        if self.session.tick_display_lod() || self.session.tick_geometry_check() {
+        if self.session.tick_display_lod()
+            || self.session.tick_geometry_check()
+            || self.session.tick_page_paint()
+        {
             self.redraw();
         }
         self.arm_wait(event_loop);
@@ -789,26 +793,41 @@ impl ApplicationHandler<Wake> for Gui {
                 self.redraw();
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let wheel_y = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => line_delta_px(y),
-                    MouseScrollDelta::PixelDelta(p) => p.y,
+                let (wheel_x, wheel_y) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => (line_delta_px(x), line_delta_px(y)),
+                    MouseScrollDelta::PixelDelta(p) => (p.x, p.y),
                 };
                 if self.modifiers.control_key() {
                     let z = self.session.app().map(|a| a.zoom()).unwrap_or(1.0);
                     let next = zoom_after_ctrl_wheel(z, wheel_y);
-                    self.session.set_zoom_about(next, Some(self.cursor.1));
-                } else if !self
-                    .session
-                    .scroll_text_field(self.cursor.0, self.cursor.1, wheel_y)
-                {
-                    self.session.scroll_by(wheel_y_to_scroll(wheel_y));
+                    self.session
+                        .set_zoom_about(next, Some(self.cursor.0), Some(self.cursor.1));
+                } else {
+                    // Same sign as vertical scroll: positive winit delta moves content
+                    // that way, so the document offset decreases.
+                    let (dx, dy) = if self.modifiers.shift_key() {
+                        (wheel_x + wheel_y, 0.0)
+                    } else {
+                        (wheel_x, wheel_y)
+                    };
+                    if dy != 0.0
+                        && !self
+                            .session
+                            .scroll_text_field(self.cursor.0, self.cursor.1, dy)
+                    {
+                        self.session.scroll_by(wheel_y_to_scroll(dy));
+                    }
+                    if dx != 0.0 {
+                        self.session.scroll_by_x(wheel_y_to_scroll(dx));
+                    }
                 }
                 self.redraw();
             }
             WindowEvent::PinchGesture { delta, .. } => {
                 let z = self.session.app().map(|a| a.zoom()).unwrap_or(1.0);
                 let next = zoom_after_pinch(z, delta);
-                self.session.set_zoom_about(next, Some(self.cursor.1));
+                self.session
+                    .set_zoom_about(next, Some(self.cursor.0), Some(self.cursor.1));
                 self.redraw();
             }
             _ => {}

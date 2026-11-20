@@ -35,7 +35,7 @@ pub use export::{
 pub use fill::resolve_fill;
 pub use form_fields::FormFieldLoc;
 pub use geo_index::{geo_for_op, geo_for_op_str, index_geometry_multi, index_geometry_multi_str};
-pub use geom::parse_hex_rgba;
+pub use geom::{parse_hex_rgba, pt_to_px_u32};
 pub use glyphs::{
     baseline_y_pt, face_for, face_style_is_bold, face_style_is_italic, face_subfamily,
     glyph_origin_pt, placed_glyphs, PlacedGlyph,

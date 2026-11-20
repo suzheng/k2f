@@ -48,7 +48,7 @@ pub use input::{accept_key, key_action, next_zoom_step, Action, KeyBind};
 pub use open_path::path_from_open_string;
 pub use scroll::{clamp_scroll, line_delta_px, wheel_y_to_scroll, LINE_PX};
 pub use session::{PointerCursor, Session};
-pub use stack::{content_height, page_at_scroll, page_tops, PAGE_GAP};
+pub use stack::{content_height, content_viewport_w, page_at_scroll, page_tops, PAGE_GAP};
 pub use zoom::{
     content_y_from_anchor, content_y_under, scroll_to_keep_anchor, stack_anchor,
     zoom_after_ctrl_wheel, zoom_after_pinch,

@@ -16,7 +16,7 @@ impl PageView {
     pub fn fitted(win_w: u32, win_h: u32, png_w: u32, png_h: u32, zoom: f32) -> Self {
         let (sw, sh) = scaled_png_size(png_w, png_h, zoom);
         Self {
-            origin_x: (win_w as f64 - sw as f64) * 0.5,
+            origin_x: super::stack::origin_x(win_w, sw, sw, 0.0),
             origin_y: (win_h as f64 - sh as f64) * 0.5,
             zoom,
             png_w,

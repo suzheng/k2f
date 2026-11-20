@@ -44,7 +44,8 @@ Title: document title for `UNSIGNED`; `K2F Reader — Signed — {title}` or `K2
 
 | Key / gesture | Action |
 | --- | --- |
-| Wheel / trackpad scroll | Scroll the stacked pages |
+| Wheel / trackpad scroll | Scroll the stacked pages. A sideways swipe pans when the page is wider than the window |
+| **Shift+wheel** | Pan sideways (same clamp as a sideways swipe) |
 | **macOS** trackpad pinch | Continuous zoom about the cursor (LOD re-paints after idle) |
 | **Ctrl+wheel** (Windows / Linux / macOS) | Continuous zoom about the cursor |
 | Left / Right | Previous / next page |
@@ -56,7 +57,7 @@ Title: document title for `UNSIGNED`; `K2F Reader — Signed — {title}` or `K2
 | Ctrl/Cmd+S | Write the open `.K2F`: the node popover (Save and relock), or dirty form-field values |
 | Ctrl/Cmd+Shift+S | Export in the selected format (native Save) |
 
-Pinch is a macOS/iOS winit event (`PinchGesture`); Windows and Linux use **Ctrl+wheel** for the same continuous zoom. Trackpad two-finger scroll never zooms unless Ctrl is held.
+Pinch is a macOS/iOS winit event (`PinchGesture`); Windows and Linux use **Ctrl+wheel** for the same continuous zoom. Trackpad two-finger scroll never zooms unless Ctrl is held. When a sheet is wider than the window, sideways scrolling moves it so either edge can sit on screen; a sheet that fits stays centered. Left-drag still selects text.
 
 Drag across a line of lock text (not the toolbar or status bar) selects glyph runs the same way the web viewer does. The highlight stays after you release; releasing also copies. A click without a drag is a collapsed selection and copies nothing.
 
