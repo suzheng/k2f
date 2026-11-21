@@ -1,22 +1,24 @@
 use crate::error::PackageError;
 use crate::package::Package;
 use k2f_core::{
-    collapse_tables_to_assets, expand_manifest_tables_with_assets, table_asset_sources, AssetsMap,
+    collapse_tables_to_assets, expand_manifest_collecting_assets, table_asset_sources, AssetsMap,
 };
 use std::collections::BTreeMap;
 
 impl Package {
     /// Expand asset-backed tables to inline rows. Returns id → asset path for later collapse.
     pub fn expand_table_assets(&mut self) -> Result<BTreeMap<String, String>, PackageError> {
-        let sources = table_asset_sources(&self.engine_manifest());
+        let mut sources = table_asset_sources(&self.engine_manifest());
         if sources.is_empty() {
             return Ok(sources);
         }
         let assets: AssetsMap = self.assets.clone().into_iter().collect();
-        let expanded = expand_manifest_tables_with_assets(&self.engine_manifest(), &assets)
-            .map_err(PackageError::Other)?;
+        let (expanded, nested) =
+            expand_manifest_collecting_assets(&self.engine_manifest(), &assets)
+                .map_err(PackageError::Other)?;
         self.root = expanded.root;
         self.manifest.running_blocks = expanded.running_blocks;
+        sources.extend(nested);
         Ok(sources)
     }
 

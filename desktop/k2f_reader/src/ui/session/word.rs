@@ -5,6 +5,7 @@ use super::super::commands::{self, Command};
 use super::super::hud::{dip, toolbar_layout_at, ChromeHit, BTN_H, GAP};
 use super::Session;
 use crate::export::ExportFormat;
+use k2f_edit::{SiblingStep, NO_NODE_POSITION};
 
 impl Session {
     pub fn style_role_hit(&self, name: &str) -> Option<ChromeHit> {
@@ -214,6 +215,8 @@ impl Session {
                 self.toggle_edit();
                 Ok(())
             }
+            Command::MoveEarlier => self.move_caret(SiblingStep::Earlier),
+            Command::MoveLater => self.move_caret(SiblingStep::Later),
             Command::Page => {
                 if let Some(app) = self.app.as_ref() {
                     self.notice = Some(page_status_label(app));
@@ -234,6 +237,16 @@ impl Session {
         op(body).map_err(|err| err.to_string())?;
         self.sync_body(true);
         Ok(())
+    }
+
+    fn move_caret(&mut self, step: SiblingStep) -> Result<(), String> {
+        let id = self
+            .body
+            .as_ref()
+            .and_then(|body| body.caret())
+            .map(|caret| caret.node_id.clone())
+            .ok_or_else(|| format!("Move needs a caret. {NO_NODE_POSITION}"))?;
+        self.edit_op(move |body| body.move_sibling(&id, step))
     }
 
     fn role_of_caret(&mut self, role: &str) -> Result<(), String> {

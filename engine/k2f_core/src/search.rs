@@ -1,5 +1,5 @@
 use crate::node_edit::node_text;
-use crate::{for_each_node, nfc, RunningBlockNode, SemanticNode};
+use crate::{for_each_node, nfc, NodeContent, RunningBlockNode, SemanticNode};
 
 /// Tree search. Hits are stable node IDs, not a flat string index.
 /// Empty query matches nothing.
@@ -10,11 +10,22 @@ pub fn search_tree(root: &SemanticNode, query: &str) -> Vec<String> {
     }
     let mut ids = Vec::new();
     for_each_node(root, &mut |n| {
-        if n.id.contains(&q) || node_text(n).is_some_and(|t| t.contains(&q)) {
+        if n.id.contains(&q) || text_has(n, &q) {
             ids.push(n.id.clone());
         }
     });
     ids
+}
+
+/// `Lines` is not a single borrowed string. Search the joined source.
+fn text_has(node: &SemanticNode, query: &str) -> bool {
+    if node_text(node).is_some_and(|text| text.contains(query)) {
+        return true;
+    }
+    match &node.content {
+        NodeContent::CodeBlock(value) => value.to_canonical_text().contains(query),
+        _ => false,
+    }
 }
 
 pub fn search_trees(root: &SemanticNode, running: &[RunningBlockNode], query: &str) -> Vec<String> {

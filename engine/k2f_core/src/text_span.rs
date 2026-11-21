@@ -35,10 +35,10 @@ pub fn insert_text_bytes(
 ) -> Result<TextPos, NodeEditError> {
     let at = at.0;
     let node = text_node(root, running, id)?;
-    let existing = text_of(node)?;
-    require_boundary(id, existing, at)?;
+    let existing = read_body(node)?;
+    require_boundary(id, &existing, at)?;
     if text.is_empty() {
-        return Ok(TextPos::at(existing, BytePos(at)));
+        return Ok(TextPos::at(&existing, BytePos(at)));
     }
     let node = text_node_mut(root, running, id)?;
     splice_insert(node, at, text)?;
@@ -56,15 +56,15 @@ pub fn insert_text_bytes_raw(
 ) -> Result<TextPos, NodeEditError> {
     let at = at.0;
     let node = text_node(root, running, id)?;
-    let existing = text_of(node)?;
-    require_boundary(id, existing, at)?;
+    let existing = read_body(node)?;
+    require_boundary(id, &existing, at)?;
     if text.is_empty() {
-        return Ok(TextPos::at(existing, BytePos(at)));
+        return Ok(TextPos::at(&existing, BytePos(at)));
     }
     let node = text_node_mut(root, running, id)?;
     splice_insert(node, at, text)?;
-    let stored = text_of(node)?;
-    Ok(TextPos::at(stored, BytePos(at + text.len())))
+    let stored = read_body(node)?;
+    Ok(TextPos::at(&stored, BytePos(at + text.len())))
 }
 
 /// Delete bytes `[start, end)` without NFC. Pre-edit uses this on a throwaway tree.
@@ -78,15 +78,15 @@ pub fn delete_text_bytes_raw(
     let start = start.0;
     let end = end.0;
     let node = text_node(root, running, id)?;
-    let existing = text_of(node)?;
-    require_range(id, existing, start, end)?;
+    let existing = read_body(node)?;
+    require_range(id, &existing, start, end)?;
     if start == end {
-        return Ok(TextPos::at(existing, BytePos(start)));
+        return Ok(TextPos::at(&existing, BytePos(start)));
     }
     let node = text_node_mut(root, running, id)?;
     splice_delete(node, start, end)?;
-    let stored = text_of(node)?;
-    Ok(TextPos::at(stored, BytePos(start)))
+    let stored = read_body(node)?;
+    Ok(TextPos::at(&stored, BytePos(start)))
 }
 
 /// Delete bytes `[start, end)` and NFC the node.
@@ -100,10 +100,10 @@ pub fn delete_text_bytes(
     let start = start.0;
     let end = end.0;
     let node = text_node(root, running, id)?;
-    let existing = text_of(node)?;
-    require_range(id, existing, start, end)?;
+    let existing = read_body(node)?;
+    require_range(id, &existing, start, end)?;
     if start == end {
-        return Ok(TextPos::at(existing, BytePos(start)));
+        return Ok(TextPos::at(&existing, BytePos(start)));
     }
     let node = text_node_mut(root, running, id)?;
     splice_delete(node, start, end)?;
@@ -127,9 +127,26 @@ fn text_node_mut<'a>(
     find_in_trees_mut(root, running, id).ok_or_else(|| NodeEditError::UnknownId(id.into()))
 }
 
-fn text_of(node: &SemanticNode) -> Result<&str, NodeEditError> {
+/// Canonical source. A `Lines` code block is joined on newline, not a second tree.
+fn read_body(node: &SemanticNode) -> Result<String, NodeEditError> {
     match &node.content {
-        NodeContent::Text(text) => Ok(text.as_str()),
+        NodeContent::Text(text) => Ok(text.clone()),
+        NodeContent::CodeBlock(value) => Ok(value.to_canonical_text().into_owned()),
+        _ => Err(NodeEditError::NotText(node.id.clone())),
+    }
+}
+
+/// Write `text` back in the variant already on the node. `Lines` stays an array.
+fn write_body(node: &mut SemanticNode, text: String) -> Result<(), NodeEditError> {
+    match &mut node.content {
+        NodeContent::Text(slot) => {
+            *slot = text;
+            Ok(())
+        }
+        NodeContent::CodeBlock(value) => {
+            value.write_canonical(&text);
+            Ok(())
+        }
         _ => Err(NodeEditError::NotText(node.id.clone())),
     }
 }
@@ -170,13 +187,9 @@ fn splice_insert(node: &mut SemanticNode, at: usize, text: &str) -> Result<(), N
     for modifier in &mut node.modifiers {
         modifier.range = shift_insert(modifier.range, at, delta);
     }
-    match &mut node.content {
-        NodeContent::Text(slot) => {
-            slot.insert_str(at, text);
-            Ok(())
-        }
-        _ => Err(NodeEditError::NotText(node.id.clone())),
-    }
+    let mut body = read_body(node)?;
+    body.insert_str(at, text);
+    write_body(node, body)
 }
 
 fn splice_delete(node: &mut SemanticNode, start: usize, end: usize) -> Result<(), NodeEditError> {
@@ -187,13 +200,9 @@ fn splice_delete(node: &mut SemanticNode, start: usize, end: usize) -> Result<()
         }
     }
     node.modifiers = next;
-    match &mut node.content {
-        NodeContent::Text(slot) => {
-            slot.replace_range(start..end, "");
-            Ok(())
-        }
-        _ => Err(NodeEditError::NotText(node.id.clone())),
-    }
+    let mut body = read_body(node)?;
+    body.replace_range(start..end, "");
+    write_body(node, body)
 }
 
 /// Left of `at`: unchanged. Right of `at`: shift by `delta`. Inside: extend `end`.
@@ -252,10 +261,7 @@ pub fn commit_text_modifiers(
 }
 
 fn renorm(node: &mut SemanticNode, caret_byte: usize) -> Result<TextPos, NodeEditError> {
-    let raw = match &node.content {
-        NodeContent::Text(text) => text.clone(),
-        _ => return Err(NodeEditError::NotText(node.id.clone())),
-    };
+    let raw = read_body(node)?;
     let normalized = nfc(&raw);
     let caret_byte = caret_byte.min(raw.len());
     if normalized == raw {
@@ -278,10 +284,7 @@ fn renorm(node: &mut SemanticNode, caret_byte: usize) -> Result<TextPos, NodeEdi
         }
     }
     node.modifiers = kept;
-    match &mut node.content {
-        NodeContent::Text(slot) => *slot = normalized.clone(),
-        _ => return Err(NodeEditError::NotText(node.id.clone())),
-    }
+    write_body(node, normalized.clone())?;
     Ok(TextPos::at(&normalized, BytePos(caret)))
 }
 

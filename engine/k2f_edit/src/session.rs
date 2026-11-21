@@ -12,6 +12,7 @@ use k2f_layout::{
 use k2f_package::Package;
 use k2f_text::FontLibrary;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 use crate::error::{validation, EditError};
 use crate::txn::{History, NodeSnap, TreeRev, TreeSnap};
@@ -22,8 +23,11 @@ mod format;
 mod idle;
 mod insert;
 mod mark;
+mod math;
 mod merge;
 mod mods;
+mod reorder;
+mod size;
 mod split;
 mod structure;
 mod style;
@@ -34,6 +38,7 @@ use crate::invalidate::{dirty_range, DirtyRange, EditTxn};
 
 pub use clip::Span;
 pub use mark::{CaretMark, GlyphBox};
+pub use reorder::{SiblingStep, NO_NODE_POSITION};
 
 /// Edit session over an expanded [`Package`].
 ///
@@ -42,6 +47,8 @@ pub use mark::{CaretMark, GlyphBox};
 /// that keep group. Undo stores the text transaction, not pixels.
 pub struct EditSession {
     package: Package,
+    /// Table id → asset path. The live root stays expanded; publish collapses a clone.
+    table_assets: BTreeMap<String, String>,
     theme: Theme,
     vocab: ThemeVocab,
     font_lib: FontLibrary,
@@ -81,6 +88,10 @@ impl EditSession {
         let vocab: ThemeVocab = serde_json::from_value(theme_value)
             .map_err(|e| EditError::Validation(format!("Theme JSON error: {e}")))?;
 
+        let table_assets = package
+            .expand_table_assets()
+            .map_err(|err| EditError::Package(err.to_string()))?;
+
         let mut manifest = package.engine_manifest();
         normalize_manifest_nfc(&mut manifest);
         package.root = manifest.root;
@@ -103,6 +114,7 @@ impl EditSession {
         let base_running = package.manifest.running_blocks.clone();
         Ok(Self {
             package,
+            table_assets,
             theme,
             vocab,
             font_lib,
@@ -125,6 +137,11 @@ impl EditSession {
 
     pub fn package(&self) -> &Package {
         &self.package
+    }
+
+    /// Asset path recorded when this table was expanded, if it was an asset table.
+    pub fn table_asset_path(&self, id: &str) -> Option<&str> {
+        self.table_assets.get(id).map(String::as_str)
     }
 
     pub fn geometry(&self) -> &k2f_core::LayoutResult {
@@ -267,14 +284,15 @@ impl EditSession {
         caret: &Caret,
         preedit: &str,
     ) -> Result<SessionLayout, EditError> {
-        let body = self.node_text(&caret.node_id).ok_or_else(|| {
+        self.reject_math_typing(&caret.node_id)?;
+        let body = self.edited_text(&caret.node_id).ok_or_else(|| {
             EditError::Node(k2f_core::NodeEditError::UnknownId(caret.node_id.clone()))
         })?;
         let (start, end) = self.preedit_span(caret);
-        let at = byte_at_char(body, start).ok_or_else(|| {
+        let at = byte_at_char(&body, start).ok_or_else(|| {
             EditError::Validation(format!("char index {start} is outside '{}'", caret.node_id))
         })?;
-        let end_at = byte_at_char(body, end).ok_or_else(|| {
+        let end_at = byte_at_char(&body, end).ok_or_else(|| {
             EditError::Validation(format!("char index {end} is outside '{}'", caret.node_id))
         })?;
         // NFC the asset-expanded copy first, then splice. A selection is
@@ -450,8 +468,8 @@ impl EditSession {
                 return Err(err.into());
             }
         };
-        // State A keeps asset table pointers. The check is the expanded copy
-        // compile would accept; an unexpanded pointer is not an error.
+        // The live root is already expanded. This checks the same copy compile
+        // lays out, so a cell edit is judged as inline text.
         if let Err(err) = self.validate_current() {
             self.restore(&before)?;
             return Err(err);
@@ -492,12 +510,11 @@ impl EditSession {
             node_id,
         )
         .ok_or_else(|| EditError::Node(k2f_core::NodeEditError::UnknownId(node_id.into())))?;
-        let NodeContent::Text(text) = &node.content else {
-            return Err(k2f_core::NodeEditError::NotText(node_id.into()).into());
-        };
+        let text = source_of(node)
+            .ok_or_else(|| EditError::Node(k2f_core::NodeEditError::NotText(node_id.into())))?;
         Ok(NodeSnap {
             node_id: node_id.into(),
-            text: text.clone(),
+            text,
             modifiers: node.modifiers.clone(),
         })
     }
@@ -524,8 +541,57 @@ impl EditSession {
                 node.modifiers = modifiers;
                 Ok(())
             }
+            NodeContent::CodeBlock(value) => {
+                value.write_canonical(text);
+                node.modifiers = modifiers;
+                Ok(())
+            }
             _ => Err(k2f_core::NodeEditError::NotText(node_id.into()).into()),
         }
+    }
+
+    /// Text or code-block source. `Lines` is the joined canonical string.
+    /// Math and form values stay on [`Self::node_text`].
+    pub(crate) fn source_text(&self, id: &str) -> Option<String> {
+        find_in_trees(
+            &self.package.root,
+            &self.package.manifest.running_blocks,
+            id,
+        )
+        .and_then(source_of)
+    }
+
+    /// Source a caret can move through. A formula is not an insertion point.
+    /// Form values still come from `node_text`; they are not laid out.
+    pub(crate) fn edited_text(&self, id: &str) -> Option<String> {
+        if self.is_math_node(id) {
+            return None;
+        }
+        if let Some(text) = self.source_text(id) {
+            return Some(text);
+        }
+        find_in_trees(
+            &self.package.root,
+            &self.package.manifest.running_blocks,
+            id,
+        )
+        .and_then(node_text)
+        .map(str::to_string)
+    }
+
+    pub(crate) fn body_chars(&self, id: &str) -> usize {
+        self.edited_text(id)
+            .map(|text| text.chars().count())
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn is_code_block(&self, id: &str) -> bool {
+        find_in_trees(
+            &self.package.root,
+            &self.package.manifest.running_blocks,
+            id,
+        )
+        .is_some_and(|node| matches!(node.content, NodeContent::CodeBlock(_)))
     }
 
     pub(crate) fn snap_tree(&self) -> TreeSnap {
@@ -581,6 +647,14 @@ fn validate_manifest(manifest: &Manifest, vocab: &ThemeVocab) -> Result<(), Edit
     validate_manifest_running_blocks(manifest, vocab).map_err(validation)?;
     validate_manifest_node_ids(manifest).map_err(validation)?;
     Ok(())
+}
+
+fn source_of(node: &k2f_core::SemanticNode) -> Option<String> {
+    match &node.content {
+        NodeContent::Text(text) => Some(text.clone()),
+        NodeContent::CodeBlock(value) => Some(value.to_canonical_text().into_owned()),
+        _ => None,
+    }
 }
 
 fn assets_arg(assets: &AssetsMap) -> Option<&AssetsMap> {

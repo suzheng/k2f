@@ -82,4 +82,15 @@ impl CodeBlockValue {
             CodeBlockValue::Lines(lines) => std::borrow::Cow::Owned(lines.join("\n")),
         }
     }
+
+    /// Store `text` in this variant. `Lines` splits on `\n` and keeps empty pieces.
+    /// The variant itself does not change.
+    pub fn write_canonical(&mut self, text: &str) {
+        match self {
+            CodeBlockValue::Text(slot) => *slot = text.to_string(),
+            CodeBlockValue::Lines(lines) => {
+                *lines = text.split('\n').map(str::to_string).collect();
+            }
+        }
+    }
 }

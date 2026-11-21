@@ -28,9 +28,11 @@ use crate::copy::{slices_at, span_contains, CopyPayload, RectPt};
 use crate::AppState;
 
 mod body;
+mod click_miss;
 mod idle;
 mod page_key;
 mod refresh;
+mod size_drag;
 mod word;
 use anyhow::Context;
 use k2f_paint::OFFICIAL_PNG_SCALE;
@@ -54,6 +56,10 @@ pub enum PointerCursor {
     Text,
     /// Vertical resize, for the node text box's bottom edge.
     NsResize,
+    /// Horizontal resize, for a declared width or a table column.
+    EwResize,
+    /// Both edges of a declared box.
+    NwseResize,
 }
 
 #[derive(Clone, Copy)]
@@ -91,6 +97,8 @@ pub struct Session {
     /// Vertical scroll of the node text box, in window pixels.
     text_scroll_px: f64,
     text_resize: Option<TextResize>,
+    /// Declared-size drag. Preview follows the pointer; release records one undo step.
+    size_drag: Option<size_drag::SizeDrag>,
     node_clipboard: Option<String>,
     /// Open `.K2F`. Save and relock replaces this file before the session reloads.
     source_path: Option<PathBuf>,
@@ -153,6 +161,7 @@ impl Session {
             text_box_px: popover::TEXT_H,
             text_scroll_px: 0.0,
             text_resize: None,
+            size_drag: None,
             node_clipboard: None,
             source_path: None,
             staged_save: None,
@@ -225,6 +234,7 @@ impl Session {
         self.edit.leave();
         self.fill.reset();
         self.popover_press = None;
+        self.size_drag = None;
         self.reset_text_box();
         self.node_clipboard = None;
         self.disk_newer = false;
@@ -288,6 +298,7 @@ impl Session {
         self.edit.leave();
         self.fill.reset();
         self.popover_press = None;
+        self.size_drag = None;
         self.reset_text_box();
         self.node_clipboard = None;
         self.body = None;
@@ -614,6 +625,9 @@ impl Session {
                 }
                 return;
             }
+            if self.begin_size_drag(x, y) {
+                return;
+            }
             if self.fill.is_filling() {
                 let views = self.all_views(self.win_w, self.win_h);
                 let fields = self
@@ -663,6 +677,10 @@ impl Session {
             self.drag_text_resize(y);
             return true;
         }
+        if self.size_drag.is_some() {
+            self.move_size_drag(x, y);
+            return true;
+        }
         if self.body_press.is_some() {
             self.drag_to = Some((x, y));
             self.extend_body_drag(x, y);
@@ -698,6 +716,9 @@ impl Session {
 
     pub fn pointer_up(&mut self, x: f64, y: f64) -> Option<CopyPayload> {
         if self.take_discard_click(x, y) {
+            return None;
+        }
+        if self.finish_size_drag(x, y) {
             return None;
         }
         let resizing = self.text_resize.take().is_some();
@@ -984,6 +1005,9 @@ impl Session {
     }
 
     pub fn save_node(&mut self) -> anyhow::Result<Vec<u8>> {
+        if self.edit.popover().is_some_and(|pop| pop.is_math_source()) {
+            return self.apply_math_source();
+        }
         let (id, role, variant, text) = {
             let pop = self.edit.popover_mut().context("no node")?;
             pop.commit_fields();
@@ -1001,6 +1025,23 @@ impl Session {
             text.as_deref(),
         )?;
         self.finish_package(bytes)
+    }
+
+    /// Commit the open formula's TeX. A layout failure leaves State A and
+    /// keeps the source field so the status line can show the reason.
+    fn apply_math_source(&mut self) -> anyhow::Result<Vec<u8>> {
+        let (id, text) = {
+            let pop = self.edit.popover_mut().context("no formula")?;
+            pop.commit_fields();
+            (pop.id.clone(), pop.saved_text().unwrap_or_default())
+        };
+        let body = self.body.as_mut().context("no edit session")?;
+        body.replace_math_source(&id, &text)
+            .map_err(|err| anyhow::Error::msg(err.to_string()))?;
+        self.edit.clear_popover();
+        self.edit.clear_error();
+        self.sync_body_pages();
+        Ok(Vec::new())
     }
 
     /// Write `bytes` to the open `.K2F`, then load them. With no path, stage a Save As
@@ -1022,6 +1063,7 @@ impl Session {
     }
 
     fn leave_edit(&mut self) {
+        self.clear_size_drag();
         self.edit.leave();
         self.fill.reset();
         self.popover_press = None;
@@ -1172,6 +1214,12 @@ impl Session {
 
     pub fn fill_newline(&mut self) {
         if self.discard_prompt.open {
+            return;
+        }
+        if self.edit.popover().is_some_and(|pop| pop.is_math_source()) {
+            if let Err(err) = self.save_node() {
+                self.edit.set_error(format!("{err:#}"));
+            }
             return;
         }
         if let Some(pop) = self.edit.popover_mut() {
@@ -1345,6 +1393,9 @@ impl Session {
         if self.text_resize.is_some() {
             return PointerCursor::NsResize;
         }
+        if self.size_drag.is_some() {
+            return self.size_cursor(x, y).unwrap_or(PointerCursor::EwResize);
+        }
         match self.popover_hit_at(x, y) {
             Some(PopoverHit::Resize) => return PointerCursor::NsResize,
             Some(PopoverHit::Text | PopoverHit::Role | PopoverHit::Variant) => {
@@ -1355,6 +1406,8 @@ impl Session {
         }
         if self.chrome_hot() && !self.is_dragging() {
             PointerCursor::Pointer
+        } else if let Some(cursor) = self.size_cursor(x, y) {
+            cursor
         } else if self.fill.is_filling() {
             let views = self.all_views(self.win_w, self.win_h);
             let fields = self

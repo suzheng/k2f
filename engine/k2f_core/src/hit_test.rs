@@ -77,22 +77,28 @@ pub fn clusters_usable(glyphs: &[GlyphPosition]) -> bool {
 /// an insertion point; callers that need the left or right half of the glyph
 /// do that themselves.
 pub fn hit_glyph<'a>(node: &'a GeometryNode, x: Pt, y: Pt) -> Option<&'a GlyphPosition> {
-    for glyph in node.glyphs.iter().rev() {
-        if glyph.cluster == GlyphPosition::CLUSTER_NOT_SOURCE {
-            continue;
-        }
-        if glyph.x_advance.0 <= 0 {
-            continue;
-        }
-        let left = node.x + glyph.x_offset;
-        let top = node.y + glyph.y_offset;
-        let right = left + glyph.x_advance;
-        let bottom = line_bottom(node, top);
-        if x >= left && x < right && y >= top && y < bottom {
-            return Some(glyph);
-        }
+    node.glyphs.iter().rev().find(|glyph| {
+        glyph.cluster != GlyphPosition::CLUSTER_NOT_SOURCE && glyph_contains(node, glyph, x, y)
+    })
+}
+
+/// The point is on a decorative glyph (`CLUSTER_NOT_SOURCE`), in that glyph's
+/// line band. Padding above or below the mark is not a hit.
+pub fn hit_decorative(node: &GeometryNode, x: Pt, y: Pt) -> bool {
+    node.glyphs.iter().any(|glyph| {
+        glyph.cluster == GlyphPosition::CLUSTER_NOT_SOURCE && glyph_contains(node, glyph, x, y)
+    })
+}
+
+fn glyph_contains(node: &GeometryNode, glyph: &GlyphPosition, x: Pt, y: Pt) -> bool {
+    if glyph.x_advance.0 <= 0 {
+        return false;
     }
-    None
+    let left = node.x + glyph.x_offset;
+    let top = node.y + glyph.y_offset;
+    let right = left + glyph.x_advance;
+    let bottom = line_bottom(node, top);
+    x >= left && x < right && y >= top && y < bottom
 }
 
 fn line_bottom(node: &GeometryNode, line_top: Pt) -> Pt {

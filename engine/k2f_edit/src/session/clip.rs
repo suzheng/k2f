@@ -76,10 +76,7 @@ impl EditSession {
         ids.iter()
             .enumerate()
             .map(|(index, id)| {
-                let len = self
-                    .node_text(id)
-                    .map(|text| text.chars().count())
-                    .unwrap_or(0);
+                let len = self.body_chars(id);
                 let start = if index == 0 {
                     head.char_index
                 } else {
@@ -107,9 +104,9 @@ impl EditSession {
         }
         let clip = if spans.len() == 1 && !self.covers_node(&spans[0]) {
             let span = &spans[0];
-            let text = self.node_text(&span.node_id).unwrap_or("");
-            let start = byte_at_char(text, span.start)?.0;
-            let end = byte_at_char(text, span.end)?.0;
+            let text = self.edited_text(&span.node_id)?;
+            let start = byte_at_char(&text, span.start)?.0;
+            let end = byte_at_char(&text, span.end)?.0;
             let node = find_in_trees(
                 &self.package.root,
                 &self.package.manifest.running_blocks,
@@ -127,9 +124,9 @@ impl EditSession {
                     &self.package.manifest.running_blocks,
                     &span.node_id,
                 )?;
-                let text = self.node_text(&span.node_id).unwrap_or("");
-                let start = byte_at_char(text, span.start)?.0;
-                let end = byte_at_char(text, span.end)?.0;
+                let text = self.edited_text(&span.node_id)?;
+                let start = byte_at_char(&text, span.start)?.0;
+                let end = byte_at_char(&text, span.end)?.0;
                 blocks.push(BlockClip {
                     role: node.role.clone(),
                     variant: node.variant.clone(),
@@ -177,10 +174,7 @@ impl EditSession {
         let Some(last) = run.last() else {
             return;
         };
-        let end = self
-            .node_text(last)
-            .map(|text| text.chars().count())
-            .unwrap_or(0);
+        let end = self.body_chars(last);
         self.anchor = Some(Caret {
             node_id: first.clone(),
             char_index: CharPos(0),
@@ -200,9 +194,9 @@ impl EditSession {
         );
         let id = ids
             .into_iter()
-            .find(|id| self.node_text(id).is_some())
+            .find(|id| self.edited_text(id).is_some())
             .ok_or_else(|| EditError::Rejected(format!("no match for '{query}'")))?;
-        let text = self.node_text(&id).unwrap_or("").to_string();
+        let text = self.edited_text(&id).unwrap_or_default();
         let query = nfc(query);
         let byte = text.find(&query).unwrap_or(0);
         let char_index = CharPos(text[..byte].chars().count());
@@ -219,16 +213,17 @@ impl EditSession {
         if spans.is_empty() {
             return Ok(());
         }
+        for span in &spans {
+            self.reject_math_typing(&span.node_id)?;
+        }
         for span in spans.into_iter().rev() {
-            let len = self
-                .node_text(&span.node_id)
-                .map(|text| text.chars().count())
-                .unwrap_or(0);
+            let len = self.body_chars(&span.node_id);
             let whole = span.start.0 == 0 && span.end.0 >= len;
             let cell = self
                 .siblings_of(&span.node_id)
                 .is_some_and(|sibs| sibs.in_table);
-            if whole && !cell && self.siblings_of(&span.node_id).is_some() {
+            let code = self.is_code_block(&span.node_id);
+            if whole && !cell && !code && self.siblings_of(&span.node_id).is_some() {
                 self.remove_span_node(&span.node_id)?;
             } else {
                 self.delete_span(&span.node_id, span.start, span.end)?;
@@ -239,14 +234,21 @@ impl EditSession {
     }
 
     fn covers_node(&self, span: &Span) -> bool {
-        let len = self
-            .node_text(&span.node_id)
-            .map(|text| text.chars().count())
-            .unwrap_or(0);
+        let len = self.body_chars(&span.node_id);
         span.start.0 == 0 && span.end.0 >= len && len > 0
     }
 
     fn paste_inline(&mut self, text: &str, modifiers: &[Modifier]) -> Result<Caret, EditError> {
+        if let Some(caret) = self.caret.clone() {
+            self.reject_math_typing(&caret.node_id)?;
+        }
+        if self
+            .caret
+            .as_ref()
+            .is_some_and(|caret| self.is_code_block(&caret.node_id))
+        {
+            return self.paste_into_code(text, modifiers);
+        }
         self.drop_composition();
         self.delete_selection()?;
         let caret = self.caret.clone().ok_or(EditError::NoCaret)?;
@@ -363,7 +365,42 @@ impl EditSession {
         Ok(())
     }
 
+    fn paste_into_code(&mut self, text: &str, modifiers: &[Modifier]) -> Result<Caret, EditError> {
+        if !modifiers.is_empty() {
+            return Err(EditError::Rejected(
+                "Code blocks do not take emphasis, links, or other formatting.".into(),
+            ));
+        }
+        self.drop_composition();
+        self.delete_selection()?;
+        let caret = self.caret.clone().ok_or(EditError::NoCaret)?;
+        if !self.is_code_block(&caret.node_id) {
+            return Err(EditError::Rejected(
+                "Cannot paste into a code block after the selection was removed.".into(),
+            ));
+        }
+        let body = self.edited_text(&caret.node_id).ok_or_else(|| {
+            EditError::Node(k2f_core::NodeEditError::UnknownId(caret.node_id.clone()))
+        })?;
+        let at = caret.byte_in(&body).ok_or_else(|| {
+            EditError::Validation(format!(
+                "char index {} is outside '{}'",
+                caret.char_index, caret.node_id
+            ))
+        })?;
+        self.insert_bytes(&caret.node_id, at, text)
+    }
+
     fn paste_blocks(&mut self, blocks: &[BlockClip]) -> Result<Caret, EditError> {
+        if self
+            .caret
+            .as_ref()
+            .is_some_and(|caret| self.is_code_block(&caret.node_id))
+        {
+            return Err(EditError::Rejected(
+                "Cannot paste blocks into a code block. The source stays one node.".into(),
+            ));
+        }
         self.drop_composition();
         self.delete_selection()?;
         let caret = self.caret.clone().ok_or(EditError::NoCaret)?;
@@ -390,7 +427,7 @@ impl EditSession {
             }
             index += 1;
         }
-        let len = self.node_text(&last).unwrap_or("").chars().count();
+        let len = self.body_chars(&last);
         self.anchor = None;
         self.caret = Some(Caret {
             node_id: last,
@@ -425,7 +462,7 @@ impl EditSession {
             id,
         )?;
         self.caret = landing.and_then(|id| {
-            self.node_text(&id).map(|text| Caret {
+            self.edited_text(&id).map(|text| Caret {
                 node_id: id,
                 char_index: CharPos(text.chars().count()),
             })

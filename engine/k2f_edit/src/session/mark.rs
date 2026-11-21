@@ -35,6 +35,11 @@ struct Line {
 /// A boundary that is both the end of one line and the start of the next
 /// belongs to the line that starts there.
 pub fn line_edges(node: &GeometryNode, text: &str, index: CharPos) -> (CharPos, CharPos) {
+    if text.contains('\n') {
+        if let Some((start, end)) = crate::source_line::edges_at(text, index.0) {
+            return (CharPos(start), CharPos(end));
+        }
+    }
     let lines = lines_of(node, text);
     if lines.is_empty() {
         return (CharPos(0), CharPos(text.chars().count()));
@@ -74,12 +79,44 @@ pub fn caret_mark(layout: &LayoutResult, text: &str, caret: &Caret) -> Option<Ca
             end = Some((right, top));
         }
     }
-    let (x, top) = start.or(end).unwrap_or((node.x, node.y));
+    if let Some((x, top)) = start.or(end) {
+        return Some(CaretMark {
+            page,
+            x,
+            y: top,
+            height: line_height(node, top),
+        });
+    }
+    if let Some(mark) = blank_line_mark(page, node, text, index) {
+        return Some(mark);
+    }
     Some(CaretMark {
         page,
-        x,
-        y: top,
-        height: line_height(node, top),
+        x: node.x,
+        y: node.y,
+        height: line_height(node, node.y),
+    })
+}
+
+/// A trailing or middle `\n` has no glyph. The band is that source line.
+fn blank_line_mark(
+    page: usize,
+    node: &GeometryNode,
+    text: &str,
+    index: usize,
+) -> Option<CaretMark> {
+    if !text.contains('\n') {
+        return None;
+    }
+    let bands = crate::source_line::line_bands(node, text);
+    let band = bands
+        .iter()
+        .find(|band| index >= band.start && index <= band.end)?;
+    Some(CaretMark {
+        page,
+        x: crate::source_line::content_left(node),
+        y: band.top,
+        height: band.height,
     })
 }
 

@@ -1,6 +1,8 @@
 //! Grapheme motion, byte insert and delete, and pre-edit.
 
-use k2f_core::{byte_at_char, replace_node_text, CharPos};
+use k2f_core::{
+    byte_at_char, find_in_trees, replace_node_text, CharPos, NodeContent, NodeEditError,
+};
 use k2f_layout::{compile_outcome, SessionLayout};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -55,9 +57,9 @@ impl EditSession {
         }
         let mut parts = Vec::new();
         for span in spans {
-            let text = self.node_text(&span.node_id)?;
-            let a = byte_at_char(text, span.start)?.0;
-            let b = byte_at_char(text, span.end)?.0;
+            let text = self.edited_text(&span.node_id)?;
+            let a = byte_at_char(&text, span.start)?.0;
+            let b = byte_at_char(&text, span.end)?.0;
             parts.push(text[a..b].to_string());
         }
         Some(parts.join("\n"))
@@ -92,12 +94,12 @@ impl EditSession {
         let Some(caret) = self.caret.clone() else {
             return;
         };
-        let Some(text) = self.node_text(&caret.node_id).map(str::to_string) else {
+        let Some(text) = self.edited_text(&caret.node_id) else {
             return;
         };
         if backward && caret.char_index.0 == 0 {
             if let Some(prev) = self.adjacent_text(&caret.node_id, true) {
-                let len = self.node_text(&prev).unwrap_or("").chars().count();
+                let len = self.body_chars(&prev);
                 self.place_caret(
                     Caret {
                         node_id: prev,
@@ -141,7 +143,7 @@ impl EditSession {
         let Some(caret) = self.caret.clone() else {
             return;
         };
-        let Some(text) = self.node_text(&caret.node_id).map(str::to_string) else {
+        let Some(text) = self.edited_text(&caret.node_id) else {
             return;
         };
         let Some(node) = node_at(
@@ -163,19 +165,25 @@ impl EditSession {
     }
 
     pub fn insert_text(&mut self, text: &str) -> Result<Caret, EditError> {
-        if text.is_empty() || text.chars().any(|c| c == '\n' || c == '\r') {
-            // Enter is not an in-paragraph break. A later step splits the node.
+        if text.is_empty() {
+            return self.caret.clone().ok_or(EditError::NoCaret);
+        }
+        if let Some(caret) = self.caret.clone() {
+            self.reject_math_typing(&caret.node_id)?;
+        }
+        // Enter splits a paragraph. A code block keeps the newline in its source,
+        // including a pre-edit that commits `\n`.
+        let code = self
+            .caret
+            .as_ref()
+            .is_some_and(|caret| self.is_code_block(&caret.node_id));
+        if !code && text.chars().any(|c| c == '\n' || c == '\r') {
             return self.caret.clone().ok_or(EditError::NoCaret);
         }
         self.drop_composition();
         self.delete_selection()?;
         let caret = self.caret.clone().ok_or(EditError::NoCaret)?;
-        let body = self
-            .node_text(&caret.node_id)
-            .ok_or_else(|| {
-                EditError::Node(k2f_core::NodeEditError::UnknownId(caret.node_id.clone()))
-            })?
-            .to_string();
+        let body = self.plain_text(&caret.node_id)?;
         let at = caret.byte_in(&body).ok_or_else(|| {
             EditError::Validation(format!(
                 "char index {} is outside '{}'",
@@ -185,18 +193,40 @@ impl EditSession {
         self.insert_bytes(&caret.node_id, at, text)
     }
 
+    /// Text or code-block source. Another existing kind is `NotText`, not an unknown id.
+    fn plain_text(&self, id: &str) -> Result<String, EditError> {
+        let node = find_in_trees(
+            &self.package.root,
+            &self.package.manifest.running_blocks,
+            id,
+        )
+        .ok_or_else(|| EditError::Node(NodeEditError::UnknownId(id.into())))?;
+        match &node.content {
+            NodeContent::Text(_) | NodeContent::CodeBlock(_) => self
+                .source_text(id)
+                .ok_or_else(|| EditError::Node(NodeEditError::NotText(id.into()))),
+            _ => Err(NodeEditError::NotText(id.into()).into()),
+        }
+    }
+
     /// Delete the previous grapheme. At character 0 the paragraph stays put.
     pub fn backspace(&mut self) -> Result<Caret, EditError> {
         self.drop_composition();
+        if let Some(caret) = self.caret.clone() {
+            self.reject_math_typing(&caret.node_id)?;
+        }
         if !self.selected_spans().is_empty() {
             self.delete_selection()?;
             return Ok(self.kept_caret());
         }
         let caret = self.caret.clone().ok_or(EditError::NoCaret)?;
         if caret.char_index.0 == 0 {
+            if self.is_code_block(&caret.node_id) {
+                return Ok(caret);
+            }
             return self.merge_backward();
         }
-        let body = self.node_text(&caret.node_id).unwrap_or("").to_string();
+        let body = self.edited_text(&caret.node_id).unwrap_or_default();
         let prev = prev_grapheme_char(&body, caret.char_index);
         self.delete_span(&caret.node_id, prev, caret.char_index)
     }
@@ -204,12 +234,15 @@ impl EditSession {
     /// Delete the next grapheme. At the end of the node this is a no-op.
     pub fn delete_forward(&mut self) -> Result<Caret, EditError> {
         self.drop_composition();
+        if let Some(caret) = self.caret.clone() {
+            self.reject_math_typing(&caret.node_id)?;
+        }
         if !self.selected_spans().is_empty() {
             self.delete_selection()?;
             return Ok(self.kept_caret());
         }
         let caret = self.caret.clone().ok_or(EditError::NoCaret)?;
-        let body = self.node_text(&caret.node_id).unwrap_or("").to_string();
+        let body = self.edited_text(&caret.node_id).unwrap_or_default();
         if caret.char_index.0 >= body.chars().count() {
             return Ok(caret);
         }
@@ -218,9 +251,14 @@ impl EditSession {
     }
 
     /// Replace one node's whole string. Body text uses the invalidation rules.
-    /// A form value stays out of layout: the box size is reserved, and the
-    /// pagination log is dropped so the next layout cannot reuse old glyphs.
+    /// A formula goes through [`EditSession::replace_math_source`] so a failed
+    /// layout does not keep the new TeX. A form value stays out of layout:
+    /// the box size is reserved, and the pagination log is dropped so the
+    /// next layout cannot reuse old glyphs.
     pub fn write_node_text(&mut self, id: &str, text: &str) -> Result<(), EditError> {
+        if self.is_math_node(id) {
+            return self.replace_math_source(id, text);
+        }
         self.drop_composition();
         replace_node_text(
             &mut self.package.root,
@@ -240,7 +278,7 @@ impl EditSession {
         }
         if let Some(caret) = self.caret.clone() {
             if caret.node_id == id {
-                let count = self.node_text(id).unwrap_or("").chars().count();
+                let count = self.body_chars(id);
                 self.caret = Some(Caret {
                     node_id: caret.node_id,
                     char_index: CharPos(caret.char_index.0.min(count)),
@@ -255,6 +293,9 @@ impl EditSession {
         if text.is_empty() {
             self.drop_composition();
             return Ok(());
+        }
+        if let Some(caret) = self.caret.clone() {
+            self.reject_math_typing(&caret.node_id)?;
         }
         let caret = self.caret.clone().ok_or(EditError::NoCaret)?;
         let layout = self.preview_preedit(&caret, text)?;
@@ -356,14 +397,17 @@ impl EditSession {
         Ok(self.layout_matches(&self.full_compile()?))
     }
 
-    /// Subset fonts, `compile_outcome`, write the lock, collapse includes, and pack.
-    /// The live font bytes stay complete so a later key can still shape unused scalars.
+    /// Subset fonts, collapse asset tables on a clone, compile, and pack.
+    /// The live root stays expanded and its fonts stay complete.
+    /// Asset bytes written on the clone are copied back.
     /// Session geometry becomes the compile result.
     pub fn publish(&mut self) -> Result<Vec<u8>, EditError> {
         self.drop_composition();
         let mut pkg = self.package.clone();
         pkg.signatures_json = None;
         k2f_package::apply_coverage_subset(&mut pkg.fonts).map_err(package)?;
+        pkg.collapse_table_assets(&self.table_assets)
+            .map_err(package)?;
         let assets: k2f_core::AssetsMap = pkg
             .assets
             .iter()
@@ -378,6 +422,8 @@ impl EditSession {
         .map_err(EditError::Layout)?;
         pkg.set_lock(&outcome.lock).map_err(package)?;
         let bytes = k2f_package::pack_bytes(&pkg).map_err(package)?;
+        self.package.assets.clone_from(&pkg.assets);
+        self.assets = assets;
         self.layout = SessionLayout {
             geometry: outcome.lock.geometry,
             render_plan: outcome.lock.render_plan,
@@ -407,7 +453,7 @@ impl EditSession {
     }
 
     fn display_text(&self, id: &str) -> Option<String> {
-        let base = self.node_text(id)?.to_string();
+        let base = self.edited_text(id)?;
         if self.preedit.is_empty() {
             return Some(base);
         }
@@ -432,9 +478,8 @@ impl EditSession {
         end: CharPos,
     ) -> Result<Caret, EditError> {
         let body = self
-            .node_text(node_id)
-            .ok_or_else(|| EditError::Node(k2f_core::NodeEditError::UnknownId(node_id.into())))?
-            .to_string();
+            .edited_text(node_id)
+            .ok_or_else(|| EditError::Node(k2f_core::NodeEditError::UnknownId(node_id.into())))?;
         let a = byte_at_char(&body, start).ok_or_else(|| {
             EditError::Validation(format!("char index {} is outside '{node_id}'", start))
         })?;

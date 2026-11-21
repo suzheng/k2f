@@ -298,7 +298,15 @@ pub fn draw(
         PRIMARY
     };
     fill_round_rect(buf, width, height, layout.save, radius, save_bg);
-    let save_label = ellipsize_to_width("Save and relock", layout.save.w.saturating_sub(8), cap);
+    let save_label = ellipsize_to_width(
+        if pop.is_math_source() {
+            "Apply TeX"
+        } else {
+            "Save and relock"
+        },
+        layout.save.w.saturating_sub(8),
+        cap,
+    );
     draw_text_centered(
         buf,
         width,

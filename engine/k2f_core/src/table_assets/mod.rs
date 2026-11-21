@@ -4,7 +4,7 @@ mod sources;
 use crate::{Manifest, NodeContent, SemanticNode, TableDataSource, TableSpec};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 pub use collapse::collapse_tables_to_assets;
 pub use sources::table_asset_sources;
@@ -57,21 +57,43 @@ pub fn expand_manifest_tables_with_assets(
     manifest: &Manifest,
     assets: &AssetsMap,
 ) -> Result<Manifest, String> {
-    let mut out = manifest.clone();
-    out.root = expand_node(&manifest.root, assets)?;
-    Ok(out)
+    Ok(expand_manifest_collecting_assets(manifest, assets)?.0)
 }
 
-fn expand_node(node: &SemanticNode, assets: &AssetsMap) -> Result<SemanticNode, String> {
+/// Expand every asset table in `manifest.root`, including tables nested inside
+/// those assets. The map is table id → asset path, recorded before each table
+/// becomes inline. Running blocks are not expanded.
+pub fn expand_manifest_collecting_assets(
+    manifest: &Manifest,
+    assets: &AssetsMap,
+) -> Result<(Manifest, BTreeMap<String, String>), String> {
+    let mut sources = BTreeMap::new();
+    let mut out = manifest.clone();
+    out.root = expand_node(&manifest.root, assets, &mut sources)?;
+    Ok((out, sources))
+}
+
+fn expand_node(
+    node: &SemanticNode,
+    assets: &AssetsMap,
+    sources: &mut BTreeMap<String, String>,
+) -> Result<SemanticNode, String> {
+    if let NodeContent::Table(spec) = &node.content {
+        if let TableDataSource::Asset { source } = &spec.data {
+            sources.insert(node.id.clone(), source.clone());
+        }
+    }
     let mut out = node.clone();
     out.content = match &node.content {
         NodeContent::Container { children } => NodeContent::Container {
             children: children
                 .iter()
-                .map(|c| expand_node(c, assets))
+                .map(|c| expand_node(c, assets, sources))
                 .collect::<Result<Vec<_>, _>>()?,
         },
-        NodeContent::Table(spec) => NodeContent::Table(expand_table_spec(&node.id, spec, assets)?),
+        NodeContent::Table(spec) => {
+            NodeContent::Table(expand_table_spec(&node.id, spec, assets, sources)?)
+        }
         other => other.clone(),
     };
     Ok(out)
@@ -81,6 +103,7 @@ fn expand_table_spec(
     node_id: &str,
     spec: &TableSpec,
     assets: &AssetsMap,
+    sources: &mut BTreeMap<String, String>,
 ) -> Result<TableSpec, String> {
     let mut out = spec.clone();
     let rows = match &spec.data {
@@ -92,7 +115,7 @@ fn expand_table_spec(
         .into_iter()
         .map(|row| {
             row.into_iter()
-                .map(|cell| expand_node(&cell, assets))
+                .map(|cell| expand_node(&cell, assets, sources))
                 .collect::<Result<Vec<_>, _>>()
         })
         .collect::<Result<Vec<_>, _>>()?;

@@ -59,7 +59,9 @@ fn two_paras() -> k2f_package::Package {
 
 fn ids(session: &EditSession) -> Vec<String> {
     let mut out = Vec::new();
-    k2f_core::for_each_node(&session.package().root, &mut |node| out.push(node.id.clone()));
+    k2f_core::for_each_node(&session.package().root, &mut |node| {
+        out.push(node.id.clone())
+    });
     out
 }
 
@@ -128,7 +130,13 @@ fn enter_splits_modifiers_and_undo_restores_one_paragraph() {
     assert_ne!(caret.node_id, "root.p");
     assert!(is_valid_node_id(&caret.node_id));
     assert!(!caret.node_id.contains('-'));
-    assert_eq!(ids(&session).iter().filter(|id| *id == &caret.node_id).count(), 1);
+    assert_eq!(
+        ids(&session)
+            .iter()
+            .filter(|id| *id == &caret.node_id)
+            .count(),
+        1
+    );
     assert_eq!(session.node_text("root.p"), Some("He"));
     assert_eq!(session.node_text(&caret.node_id), Some("llo"));
     assert_eq!(node(&session, "root.p").modifiers[0].range, [0, 2]);
@@ -149,7 +157,8 @@ fn merge_restores_text_and_refuses_another_include_file() {
         vec![emphasized("ch.a", "Hello"), emphasized("ch.b", "World")],
     )]);
     same.include_map.clear();
-    same.include_map.insert("ch".into(), "content/ch.json".into());
+    same.include_map
+        .insert("ch".into(), "content/ch.json".into());
     let map = same.include_map.clone();
     let mut session = EditSession::open(same).unwrap();
     place(&mut session, "ch.b", 0);
@@ -187,7 +196,10 @@ fn backspace_does_not_swallow_a_table_form_math_or_code() {
     let before = serde_json::to_string(&table.package().root).unwrap();
     place(&mut table, "b", 0);
     table.backspace().unwrap();
-    assert_eq!(serde_json::to_string(&table.package().root).unwrap(), before);
+    assert_eq!(
+        serde_json::to_string(&table.package().root).unwrap(),
+        before
+    );
 
     let mut form = form_package();
     if let NodeContent::Container { children } = &mut form.root.content {
@@ -197,7 +209,10 @@ fn backspace_does_not_swallow_a_table_form_math_or_code() {
     let before = serde_json::to_string(&session.package().root).unwrap();
     place(&mut session, "tail", 0);
     session.backspace().unwrap();
-    assert_eq!(serde_json::to_string(&session.package().root).unwrap(), before);
+    assert_eq!(
+        serde_json::to_string(&session.package().root).unwrap(),
+        before
+    );
 
     let barrier = package_with(
         manifest(
@@ -230,7 +245,10 @@ fn backspace_does_not_swallow_a_table_form_math_or_code() {
     session.backspace().unwrap();
     place(&mut session, "after_code", 0);
     session.backspace().unwrap();
-    assert_eq!(serde_json::to_string(&session.package().root).unwrap(), before);
+    assert_eq!(
+        serde_json::to_string(&session.package().root).unwrap(),
+        before
+    );
 }
 
 #[test]
@@ -315,8 +333,12 @@ fn inserts_match_compile_and_a_list_changes_later_markers() {
     assert!(node(&session, &heading.node_id).keep_with_next);
     session.insert_rule().unwrap();
     session.insert_table().unwrap();
+    place(&mut session, &heading.node_id, 0);
     let broken = session.insert_page_break().unwrap();
-    assert_eq!(node(&session, &broken.node_id).break_before, BreakBefore::Page);
+    assert_eq!(
+        node(&session, &broken.node_id).break_before,
+        BreakBefore::Page
+    );
     session.insert_text("Next").unwrap();
     assert_matches(&session);
     let first = page_of(&session, "root.p").unwrap();
@@ -327,7 +349,10 @@ fn inserts_match_compile_and_a_list_changes_later_markers() {
     let before = marker_glyphs(&session, "li1");
     place(&mut session, "li0", 1);
     let split = session.enter().unwrap();
-    assert_eq!(node(&session, &split.node_id).list_id.as_deref(), Some("list_a"));
+    assert_eq!(
+        node(&session, &split.node_id).list_id.as_deref(),
+        Some("list_a")
+    );
     assert_ne!(marker_glyphs(&session, "li1"), before);
     assert_matches(&session);
     let before = marker_glyphs(&session, "li1");
@@ -380,7 +405,10 @@ fn backspace_deletes_each_selected_sibling_then_undoes_one_step() {
         manifest(
             "pair",
             page(595_000, 842_000),
-            doc(vec![emphasized("root.a", "Hello"), emphasized("root.b", "World")]),
+            doc(vec![
+                emphasized("root.a", "Hello"),
+                emphasized("root.b", "World"),
+            ]),
         ),
         &rich_theme(),
         roboto(),

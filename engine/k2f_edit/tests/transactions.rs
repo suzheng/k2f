@@ -227,9 +227,10 @@ fn open_stores_nfc_and_preedit_keeps_the_combining_mark() {
 }
 
 #[test]
-fn nfd_asset_cells_match_compile_and_stay_out_of_state_a() {
+fn nfd_asset_cells_expand_in_the_session_and_match_compile() {
     let session = EditSession::open(nfd_asset_package()).unwrap();
     assert_saved_geometry(&session);
+    assert_eq!(session.node_text("cell"), Some("caf\u{00e9}"));
     let sheet = find_in_trees(
         &session.package().root,
         &session.package().manifest.running_blocks,
@@ -239,12 +240,26 @@ fn nfd_asset_cells_match_compile_and_stay_out_of_state_a() {
     let NodeContent::Table(spec) = &sheet.content else {
         panic!("sheet is not a table");
     };
-    let TableDataSource::Asset { source } = &spec.data else {
-        panic!("State A must keep the asset reference");
-    };
-    assert_eq!(source, "assets/data/rows.json");
-    let raw = std::str::from_utf8(session.package().assets.get(source).unwrap()).unwrap();
-    assert!(raw.contains('\u{0301}'), "asset bytes stay decomposed");
+    assert!(
+        matches!(spec.data, TableDataSource::Inline { .. }),
+        "the live session keeps the asset table expanded"
+    );
+    assert_eq!(
+        session.table_asset_path("sheet"),
+        Some("assets/data/rows.json")
+    );
+    let raw = std::str::from_utf8(
+        session
+            .package()
+            .assets
+            .get("assets/data/rows.json")
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        raw.contains('\u{0301}'),
+        "asset bytes stay decomposed until publish"
+    );
     assert!(!raw.contains('\u{00e9}'));
 }
 

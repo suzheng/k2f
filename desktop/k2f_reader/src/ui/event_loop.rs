@@ -536,6 +536,8 @@ impl ApplicationHandler<Wake> for Gui {
                         PointerCursor::Pointer => CursorIcon::Pointer,
                         PointerCursor::Text => CursorIcon::Text,
                         PointerCursor::NsResize => CursorIcon::NsResize,
+                        PointerCursor::EwResize => CursorIcon::EwResize,
+                        PointerCursor::NwseResize => CursorIcon::NwseResize,
                         PointerCursor::Default => CursorIcon::Default,
                     });
                 }

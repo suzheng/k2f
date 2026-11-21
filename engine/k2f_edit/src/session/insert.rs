@@ -99,6 +99,11 @@ impl EditSession {
         let sibs = self
             .siblings_of(&caret.node_id)
             .ok_or_else(|| EditError::Rejected("nowhere to insert".into()))?;
+        if sibs.in_table {
+            return Err(EditError::Rejected(
+                "Cannot insert a rule across a table cell.".into(),
+            ));
+        }
         let id = self.fresh_id(&sibs.parent_id, "rule")?;
         let node = SemanticNode {
             id: id.clone(),
@@ -130,6 +135,11 @@ impl EditSession {
         let sibs = self
             .siblings_of(&caret.node_id)
             .ok_or_else(|| EditError::Rejected("nowhere to insert".into()))?;
+        if sibs.in_table {
+            return Err(EditError::Rejected(
+                "Cannot insert a table across a table cell.".into(),
+            ));
+        }
         let id = self.fresh_id(&sibs.parent_id, "table")?;
         let cell = |suffix: &str, text: &str| {
             paragraph(&format!("{id}.{suffix}"), "body", text.into(), Vec::new())
@@ -152,11 +162,15 @@ impl EditSession {
             }),
             ..Default::default()
         };
+        let first = format!("{id}.a");
         self.insert_node(
             &sibs.parent_id,
             sibs.index + 1,
             node,
-            None,
+            Some(Caret {
+                node_id: first,
+                char_index: k2f_core::CharPos(0),
+            }),
             EditTxn::Role { node_id: id },
         )
     }
@@ -168,6 +182,11 @@ impl EditSession {
         let sibs = self
             .siblings_of(&caret.node_id)
             .ok_or_else(|| EditError::Rejected("nowhere to insert".into()))?;
+        if sibs.in_table {
+            return Err(EditError::Rejected(
+                "Cannot insert a page break across a table cell.".into(),
+            ));
+        }
         let id = self.fresh_id(&sibs.parent_id, "p")?;
         let mut child = paragraph(&id, "body", String::new(), Vec::new());
         apply_role(&mut child, "body", None);

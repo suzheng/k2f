@@ -23,6 +23,15 @@ impl EditSession {
                 "format commands need a selection in one paragraph".into(),
             ));
         }
+        for span in &spans {
+            self.reject_math_typing(&span.node_id)?;
+            if self.is_code_block(&span.node_id) {
+                return Err(EditError::Rejected(format!(
+                    "Cannot format code block '{}'. Code blocks keep their source text and do not take emphasis or links.",
+                    span.node_id
+                )));
+            }
+        }
         let mut ranges = Vec::with_capacity(spans.len());
         for span in &spans {
             let body = self

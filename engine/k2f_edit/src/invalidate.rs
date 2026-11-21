@@ -22,11 +22,19 @@ pub enum EditTxn {
     /// Role or variant. Width, `keep_with_next`, or `break_inside` may change,
     /// so pagination continues through the following flow.
     Role { node_id: String },
+    /// The node's height may change. Same dirty set as [`EditTxn::Role`].
+    /// A later header can change while this height stays put, so the stop
+    /// rule is the existing checkpoint, not a height difference of zero.
+    Flow { node_id: String },
     /// Form value. The box size is reserved; layout does not run.
     Form,
     /// Column count or gap changed, so the text in that container wraps at a
     /// new width.
     Columns { node_id: String },
+    /// A table column track changed (`pt` or `fr`). The whole table is dirty
+    /// because every track is resolved again. This is not [`EditTxn::Form`]:
+    /// a form value still skips layout, and a form box does not.
+    Tracks { node_id: String },
 }
 
 /// `Skip` means do not call layout. `Nodes` is the only set layout may see.
@@ -41,8 +49,12 @@ pub fn dirty_range(root: &SemanticNode, txn: &EditTxn) -> DirtyRange {
         EditTxn::Form => DirtyRange::Skip,
         EditTxn::Text { node_id } => text_range(root, node_id),
         EditTxn::List { list_id, from_id } => DirtyRange::Nodes(list_range(root, list_id, from_id)),
-        EditTxn::Role { node_id } => DirtyRange::Nodes(role_range(root, node_id)),
-        EditTxn::Columns { node_id } => DirtyRange::Nodes(subtree_ids(root, node_id)),
+        EditTxn::Role { node_id } | EditTxn::Flow { node_id } => {
+            DirtyRange::Nodes(role_range(root, node_id))
+        }
+        EditTxn::Columns { node_id } | EditTxn::Tracks { node_id } => {
+            DirtyRange::Nodes(subtree_ids(root, node_id))
+        }
     }
 }
 

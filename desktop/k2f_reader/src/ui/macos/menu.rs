@@ -160,42 +160,68 @@ pub fn install_menus() {
     // Winit's bar has only the application menu. A fixed index of 2 is past
     // `numberOfItems`, and AppKit aborts inside `applicationDidFinishLaunching`.
     menubar.addItem(&file_item);
-    add_menu(mtm, &menubar, &target, "Edit", &[
-        Command::Undo,
-        Command::Redo,
-        Command::Cut,
-        Command::CopySel,
-        Command::Paste,
-        Command::SelectAll,
-        Command::Find,
-    ]);
-    add_menu(mtm, &menubar, &target, "Insert", &[
-        Command::Paragraph,
-        Command::H1,
-        Command::H2,
-        Command::H3,
-        Command::H4,
-        Command::ListItem,
-        Command::Rule,
-        Command::Table,
-        Command::PageBreak,
-    ]);
-    add_menu(mtm, &menubar, &target, "Format", &[
-        Command::Emphasis,
-        Command::Underline,
-        Command::Strike,
-        Command::Link,
-        Command::Super,
-        Command::Sub,
-        Command::RoleBody,
-        Command::RoleH1,
-    ]);
-    add_menu(mtm, &menubar, &target, "View", &[
-        Command::ZoomIn,
-        Command::ZoomOut,
-        Command::ToggleEdit,
-        Command::Page,
-    ]);
+    add_menu(
+        mtm,
+        &menubar,
+        &target,
+        "Edit",
+        &[
+            Command::Undo,
+            Command::Redo,
+            Command::Cut,
+            Command::CopySel,
+            Command::Paste,
+            Command::SelectAll,
+            Command::Find,
+            Command::MoveEarlier,
+            Command::MoveLater,
+        ],
+    );
+    add_menu(
+        mtm,
+        &menubar,
+        &target,
+        "Insert",
+        &[
+            Command::Paragraph,
+            Command::H1,
+            Command::H2,
+            Command::H3,
+            Command::H4,
+            Command::ListItem,
+            Command::Rule,
+            Command::Table,
+            Command::PageBreak,
+        ],
+    );
+    add_menu(
+        mtm,
+        &menubar,
+        &target,
+        "Format",
+        &[
+            Command::Emphasis,
+            Command::Underline,
+            Command::Strike,
+            Command::Link,
+            Command::Super,
+            Command::Sub,
+            Command::RoleBody,
+            Command::RoleH1,
+        ],
+    );
+    add_menu(
+        mtm,
+        &menubar,
+        &target,
+        "View",
+        &[
+            Command::ZoomIn,
+            Command::ZoomOut,
+            Command::ToggleEdit,
+            Command::Page,
+        ],
+    );
 
     let settings_item = unsafe {
         NSMenuItem::initWithTitle_action_keyEquivalent(

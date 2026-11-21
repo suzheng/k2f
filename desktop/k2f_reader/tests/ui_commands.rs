@@ -23,7 +23,9 @@ fn tab_of(cmd: Command) -> MenuTab {
         | Command::CopySel
         | Command::Paste
         | Command::SelectAll
-        | Command::Find => MenuTab::Edit,
+        | Command::Find
+        | Command::MoveEarlier
+        | Command::MoveLater => MenuTab::Edit,
         Command::Paragraph
         | Command::H1
         | Command::H2

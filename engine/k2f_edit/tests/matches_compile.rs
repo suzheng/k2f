@@ -150,11 +150,25 @@ fn assert_asset_table(session: &EditSession, id: &str, source: &str) {
     .unwrap_or_else(|| panic!("missing {id}"));
     match &node.content {
         NodeContent::Table(spec) => match &spec.data {
-            TableDataSource::Asset { source: got } => assert_eq!(got, source),
-            TableDataSource::Inline { .. } => panic!("{id} was inlined into State A"),
+            TableDataSource::Inline { rows } => {
+                assert!(
+                    rows.iter()
+                        .flatten()
+                        .any(|cell| matches!(cell.content, NodeContent::Text(_))),
+                    "{id} expanded without a text cell"
+                );
+            }
+            TableDataSource::Asset { .. } => {
+                panic!("{id} is still an asset pointer; the live session keeps rows expanded")
+            }
         },
         _ => panic!("{id} is not a table"),
     }
+    assert_eq!(session.table_asset_path(id), Some(source));
+    assert!(
+        session.package().assets.contains_key(source),
+        "missing {source}"
+    );
 }
 
 #[test]

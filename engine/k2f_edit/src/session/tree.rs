@@ -30,10 +30,11 @@ impl EditSession {
         })
     }
 
-    /// Immediate previous or next sibling, when it is a text node and not a cell.
+    /// Immediate previous or next text sibling, outside a cell.
+    /// A code block is not in that run, so the caret does not step across it.
     pub(crate) fn adjacent_text(&self, id: &str, previous: bool) -> Option<String> {
         let sibs = self.siblings_of(id)?;
-        if sibs.in_table {
+        if sibs.in_table || !sibs.items.get(sibs.index).is_some_and(|item| item.text) {
             return None;
         }
         let index = if previous {

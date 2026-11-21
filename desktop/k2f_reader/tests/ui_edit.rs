@@ -223,6 +223,163 @@ fn form_field_click_focuses_overlay_not_popover() {
     assert!(session.fill_editing());
 }
 
+#[test]
+fn table_cell_click() {
+    use k2f_core::{GridTrack, NodeContent, SemanticNode, TableDataSource, TableSpec};
+
+    let cell = |id: &str, text: &str| SemanticNode {
+        id: id.into(),
+        role: "table_row_cell".into(),
+        content: NodeContent::Text(text.into()),
+        ..Default::default()
+    };
+    let mut ed = Editor::open_dir(&common::repo_root().join("templates/blank")).unwrap();
+    let table = SemanticNode {
+        id: "root.grid".into(),
+        role: "table".into(),
+        content: NodeContent::Table(TableSpec {
+            column_widths: vec![GridTrack::Fr { fr: 1 }, GridTrack::Fr { fr: 1 }],
+            header_rows: 0,
+            gap: 4_000,
+            row_gap: None,
+            column_gap: None,
+            data: TableDataSource::Inline {
+                rows: vec![vec![
+                    cell("root.grid.word", "Item"),
+                    cell("root.grid.empty", ""),
+                ]],
+            },
+        }),
+        ..Default::default()
+    };
+    let formula = SemanticNode {
+        id: "root.formula".into(),
+        role: "math".into(),
+        content: NodeContent::Math("x".into()),
+        ..Default::default()
+    };
+    ed.insert_node("root", 0, &serde_json::to_string(&table).unwrap())
+        .unwrap();
+    ed.insert_node("root", 1, &serde_json::to_string(&formula).unwrap())
+        .unwrap();
+    let bytes = ed.save_bytes().unwrap();
+    let mut session = Session::new(AppState::open(&bytes).unwrap()).unwrap();
+    session.toggle_edit();
+
+    let (x, y) = session
+        .box_click_point("root.grid.empty")
+        .expect("empty cell box");
+    click(&mut session, x, y);
+    assert_eq!(session.body_caret(), Some(("root.grid.empty".into(), 0)));
+    assert!(session.edit_error().is_none(), "{:?}", session.edit_error());
+    session.type_text("Q");
+    assert_eq!(session.body_text("root.grid.empty").as_deref(), Some("Q"));
+
+    // The cell is an `fr` track, so its center is padding past "Item".
+    let (x, y) = session
+        .box_click_point("root.grid.word")
+        .expect("word cell box");
+    click(&mut session, x, y);
+    assert_eq!(session.body_caret(), Some(("root.grid.word".into(), 4)));
+    assert!(session.edit_error().is_none(), "{:?}", session.edit_error());
+    session.type_text("Z");
+    assert_eq!(
+        session.body_text("root.grid.word").as_deref(),
+        Some("ItemZ")
+    );
+
+    let (x, y) = session
+        .box_click_point("root.formula")
+        .expect("formula box");
+    click(&mut session, x, y);
+    let err = session.edit_error().unwrap_or("");
+    assert!(
+        err.contains("formula") && err.contains("TeX"),
+        "status bar should say this click edits TeX, got {err:?}"
+    );
+    assert!(
+        !err.contains("in place only"),
+        "the old dialog sentence is not this click path: {err}"
+    );
+    assert_eq!(session.popover_id(), Some("root.formula"));
+    assert!(
+        session.body_caret().is_none(),
+        "a formula click does not place a body caret"
+    );
+    assert!(session.edit_escape());
+    assert!(session.popover_id().is_none());
+
+    session.jump_to_page(0);
+    let (w, h) = session.scaled_size();
+    let (x, y) = session.page_view(w, h).pt_to_window(1.0, 1.0);
+    click(&mut session, x, y);
+    let err = session.edit_error().unwrap_or("");
+    assert!(
+        err.contains("no text"),
+        "a margin click should name the empty region, got {err:?}"
+    );
+    assert!(
+        !err.contains("in place only"),
+        "the old dialog must not replace the click reason: {err}"
+    );
+    assert!(session.popover_id().is_none());
+}
+
+#[test]
+fn math_source_click() {
+    use k2f_core::{NodeContent, SemanticNode};
+
+    let mut ed = Editor::open_dir(&common::repo_root().join("templates/blank")).unwrap();
+    let formula = SemanticNode {
+        id: "root.formula".into(),
+        role: "math".into(),
+        content: NodeContent::Math("x".into()),
+        ..Default::default()
+    };
+    ed.insert_node("root", 0, &serde_json::to_string(&formula).unwrap())
+        .unwrap();
+    let bytes = ed.save_bytes().unwrap();
+    let mut session = Session::new(AppState::open(&bytes).unwrap()).unwrap();
+    session.toggle_edit();
+
+    let (x, y) = session
+        .box_click_point("root.formula")
+        .expect("formula box");
+    click(&mut session, x, y);
+    assert_eq!(session.popover_id(), Some("root.formula"));
+    assert!(session.body_caret().is_none());
+    let err = session.edit_error().unwrap_or("");
+    assert!(
+        err.contains("TeX") && err.contains("formula"),
+        "status bar should say this click edits TeX, got {err:?}"
+    );
+
+    session.type_text(r"\notacommand");
+    let (x, y) = session.popover_save_point().expect("apply tex");
+    click(&mut session, x, y);
+    assert_eq!(session.body_text("root.formula").as_deref(), Some("x"));
+    assert!(session.body_caret().is_none());
+    assert_eq!(session.popover_id(), Some("root.formula"));
+    let err = session.edit_error().unwrap_or("");
+    assert!(
+        err.contains("MATH"),
+        "a rejected source should show the layout reason, got {err:?}"
+    );
+
+    assert!(session.edit_escape());
+    let (x, y) = session
+        .box_click_point("root.formula")
+        .expect("formula box");
+    click(&mut session, x, y);
+    session.type_text("y");
+    let (x, y) = session.popover_save_point().expect("apply tex");
+    click(&mut session, x, y);
+    assert_eq!(session.body_text("root.formula").as_deref(), Some("xy"));
+    assert!(session.body_caret().is_none());
+    assert!(session.popover_id().is_none());
+    assert!(session.edit_error().is_none(), "{:?}", session.edit_error());
+}
+
 fn place_on_total(session: &mut Session, right: bool) {
     let (x, y) = session
         .glyph_click_point("invoice.total", 0, right)
@@ -659,4 +816,96 @@ fn a_new_page_from_typing_is_reachable_before_save() {
         assert!(moves < 40, "page walk did not stop");
     }
     assert_eq!(moves + 1, shown);
+}
+
+#[test]
+fn size_drag_commits_once() {
+    use k2f_core::{NodeContent, Pt, SemanticNode};
+
+    let mut ed = Editor::open_dir(&common::repo_root().join("templates/blank")).unwrap();
+    let picture = SemanticNode {
+        id: "root.fig".into(),
+        role: "body".into(),
+        content: NodeContent::Image {
+            src: "assets/images/logo.png".into(),
+            width: Pt(80_000),
+            height: Pt(40_000),
+        },
+        ..Default::default()
+    };
+    ed.insert_node("root", 0, &serde_json::to_string(&picture).unwrap())
+        .unwrap();
+    let bytes = ed.save_bytes().unwrap();
+    let logo =
+        std::fs::read(common::repo_root().join("examples/invoice/assets/images/logo.png")).unwrap();
+    let mut pkg = k2f_package::unpack_bytes(&bytes).unwrap();
+    pkg.assets.insert("assets/images/logo.png".into(), logo);
+    let bytes = k2f_package::pack_bytes(&pkg).unwrap();
+    let mut session = Session::new(AppState::open(&bytes).unwrap()).unwrap();
+    session.toggle_edit();
+    let start = image_width(&session);
+    assert_eq!(start, 80_000);
+
+    let (x, y) = session.box_edge_point("root.fig").expect("image edge");
+    session.pointer_down(x, y);
+    session.pointer_move(x + 24.0, y);
+    session.pointer_move(x + 70.0, y);
+    assert_eq!(
+        image_width(&session),
+        start,
+        "a move only previews; State A stays put"
+    );
+    session.pointer_up(x + 70.0, y);
+    let widened = image_width(&session);
+    assert!(
+        widened > start,
+        "release writes the declared width, got {widened}"
+    );
+    assert!(session.edit_error().is_none(), "{:?}", session.edit_error());
+
+    session.run_command(k2f_reader::ui::Command::Undo);
+    assert_eq!(image_width(&session), start);
+
+    let (x, y) = session.box_edge_point("root.fig").expect("image edge");
+    session.pointer_down(x, y);
+    session.pointer_move(x - 4000.0, y);
+    session.pointer_up(x - 4000.0, y);
+    assert_eq!(
+        image_width(&session),
+        start,
+        "a non-positive size is refused"
+    );
+    let err = session.edit_error().unwrap_or("");
+    assert!(
+        err.contains("positive"),
+        "the status bar must say why the drag was refused, got {err:?}"
+    );
+
+    session.run_command(k2f_reader::ui::Command::Undo);
+    let err = session.edit_error().unwrap_or("");
+    assert!(
+        err.contains("empty"),
+        "the refused drag must not record a step, got {err:?}"
+    );
+}
+
+fn image_width(session: &Session) -> i64 {
+    let value: serde_json::Value =
+        serde_json::from_str(&session.body_root_json().unwrap()).unwrap();
+    fn find(value: &serde_json::Value) -> Option<i64> {
+        match value {
+            serde_json::Value::Object(map) => {
+                if map.get("type").and_then(|kind| kind.as_str()) == Some("image") {
+                    return map
+                        .get("value")
+                        .and_then(|body| body.get("width"))
+                        .and_then(|width| width.as_i64());
+                }
+                map.values().find_map(find)
+            }
+            serde_json::Value::Array(items) => items.iter().find_map(find),
+            _ => None,
+        }
+    }
+    find(&value).expect("image width")
 }

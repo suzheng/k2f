@@ -8,8 +8,10 @@ use super::super::stack::hit_index;
 use super::Session;
 use crate::copy::{CopyPayload, SelectedNode};
 use anyhow::Context;
-use k2f_core::{collect_boxes, hit_glyph, hit_layout, Pt};
-use k2f_edit::{caret_from_point, Caret};
+use k2f_core::{collect_boxes, find_in_trees, hit_layout, NodeContent, Pt};
+use k2f_edit::{caret_in_boxes, Caret, NO_NODE_POSITION};
+
+use super::click_miss::{tex_status, ClickMiss};
 use k2f_paint::OFFICIAL_PNG_SCALE;
 use std::path::Path;
 
@@ -136,6 +138,28 @@ impl Session {
         Some(view.pt_to_window(x_pt, y_pt))
     }
 
+    /// Window point at the center of `id`. Empty cells have no glyph to aim at.
+    pub fn box_click_point(&mut self, id: &str) -> Option<(f64, f64)> {
+        let (page, x_pt, y_pt) = {
+            let body = self.body.as_ref()?;
+            let geometry = &body.shown_layout().geometry;
+            let (page, node) = geometry.pages.iter().enumerate().find_map(|(page, pg)| {
+                let mut nodes = Vec::new();
+                collect_boxes(&pg.root, id, &mut nodes);
+                nodes.into_iter().next().map(|node| (page, node))
+            })?;
+            if node.width.0 <= 0 || node.height.0 <= 0 {
+                return None;
+            }
+            let x = node.x.0 + node.width.0 / 2;
+            let y = node.y.0 + node.height.0 / 2;
+            (page, x as f64 / 1000.0, y as f64 / 1000.0)
+        };
+        self.jump_to_page(page);
+        let view = self.view_at(page, self.win_w, self.win_h);
+        Some(view.pt_to_window(x_pt, y_pt))
+    }
+
     /// Open the node popover. A text click no longer does this.
     pub fn open_node_popover_at(&mut self, x: f64, y: f64) {
         if !self.is_editing() {
@@ -191,10 +215,15 @@ impl Session {
         if !self.body_keys() {
             return;
         }
-        if let Some(body) = self.body.as_mut() {
-            let _ = body.delete_forward();
+        let result = self.body.as_mut().map(|body| body.delete_forward());
+        match result {
+            Some(Ok(_)) => {
+                self.edit.clear_error();
+                self.sync_body_pages();
+            }
+            Some(Err(err)) => self.edit.set_error(err.to_string()),
+            None => {}
         }
-        self.sync_body_pages();
     }
 
     pub fn move_body(&mut self, backward: bool, extend: bool) {
@@ -262,7 +291,7 @@ impl Session {
         body.publish().map_err(|err| anyhow::anyhow!("{err}"))
     }
 
-    pub(super) fn clear_body_caret(&mut self) {
+    pub(crate) fn clear_body_caret(&mut self) {
         self.body_press = None;
         if let Some(body) = self.body.as_mut() {
             body.clear_caret();
@@ -277,9 +306,31 @@ impl Session {
         {
             self.cancel_body_preedit();
         }
-        let Some(caret) = self.hit_body_caret(x, y) else {
-            return false;
+        let caret = match self.hit_body_caret(x, y) {
+            Ok(caret) => caret,
+            Err(ClickMiss::MathSource { id, page }) if self.is_editing() => {
+                self.body_press = None;
+                self.drag_from = None;
+                self.drag_to = None;
+                self.drag_page = None;
+                self.open_math_source(&id, page);
+                return true;
+            }
+            Err(miss) => {
+                if self.is_editing() {
+                    self.edit.set_error(miss.status());
+                    // Keep this sentence. Falling through opens the old dialog,
+                    // which replaces it with the generic in-place message.
+                    self.body_press = None;
+                    self.drag_from = None;
+                    self.drag_to = None;
+                    self.drag_page = None;
+                    return true;
+                }
+                return false;
+            }
         };
+        self.edit.clear_error();
         if let Some(body) = self.body.as_mut() {
             body.place_caret(caret.clone(), false);
         }
@@ -297,7 +348,7 @@ impl Session {
         let Some(anchor) = self.body_press.clone() else {
             return;
         };
-        let Some(hit) = self.hit_body_caret(x, y) else {
+        let Ok(hit) = self.hit_body_caret(x, y) else {
             return;
         };
         let _ = anchor;
@@ -316,7 +367,7 @@ impl Session {
         if !super::click_not_drag(from, (x, y)) {
             return;
         }
-        if let Some(hit) = self.hit_body_caret(x, y) {
+        if let Ok(hit) = self.hit_body_caret(x, y) {
             if let Some(body) = self.body.as_mut() {
                 body.place_caret(hit, false);
             }
@@ -324,10 +375,15 @@ impl Session {
     }
 
     pub(super) fn insert_body_text(&mut self, text: &str) {
-        if let Some(body) = self.body.as_mut() {
-            let _ = body.insert_text(text);
+        let result = self.body.as_mut().map(|body| body.insert_text(text));
+        match result {
+            Some(Ok(_)) => {
+                self.edit.clear_error();
+                self.sync_body_pages();
+            }
+            Some(Err(err)) => self.edit.set_error(err.to_string()),
+            None => {}
         }
-        self.sync_body_pages();
     }
 
     pub(super) fn set_body_preedit(&mut self, text: String) {
@@ -386,9 +442,9 @@ impl Session {
         }
         let mut nodes = Vec::with_capacity(spans.len());
         for span in spans {
-            let text = body.node_text(&span.node_id)?;
-            let start = k2f_core::byte_at_char(text, span.start)?.0;
-            let end = k2f_core::byte_at_char(text, span.end)?.0;
+            let text = body.shown_text(&span.node_id)?;
+            let start = k2f_core::byte_at_char(&text, span.start)?.0;
+            let end = k2f_core::byte_at_char(&text, span.end)?.0;
             nodes.push(SelectedNode {
                 node_id: span.node_id,
                 char_start: span.start.0,
@@ -492,34 +548,77 @@ impl Session {
         }
     }
 
-    fn hit_body_caret(&self, x: f64, y: f64) -> Option<Caret> {
+    fn hit_body_caret(&self, x: f64, y: f64) -> Result<Caret, ClickMiss> {
         if !self.is_editing() {
-            return None;
+            return Err(ClickMiss::Outside);
         }
-        let body = self.body.as_ref()?;
+        let body = self.body.as_ref().ok_or(ClickMiss::Outside)?;
         let views = self.all_views(self.win_w, self.win_h);
-        let page = hit_index(x, y, &views)?;
+        let page = hit_index(x, y, &views).ok_or(ClickMiss::Outside)?;
         let (px, py) = views[page].window_to_pt(x, y);
         let at_x = Pt(super::milli_pt(px) as i128);
         let at_y = Pt(super::milli_pt(py) as i128);
         let geometry = &body.shown_layout().geometry;
-        let hit = hit_layout(geometry, page, at_x, at_y)?;
-        let id = hit.leaf()?.to_string();
-        let text = body.shown_text(&id)?;
-        let page_root = &geometry.pages.get(page)?.root;
-        let mut nodes = Vec::new();
-        collect_boxes(page_root, &id, &mut nodes);
-        let node = nodes
-            .into_iter()
-            .find(|node| hit_glyph(node, at_x, at_y).is_some())?;
-        caret_from_point(node, &text, at_x, at_y)
+        let hit = hit_layout(geometry, page, at_x, at_y).ok_or(ClickMiss::Outside)?;
+        let id = hit.leaf().ok_or(ClickMiss::Outside)?.to_string();
+        let page_root = &geometry.pages.get(page).ok_or(ClickMiss::Outside)?.root;
+        let root = &body.package().root;
+        let running = &body.package().manifest.running_blocks;
+        if find_in_trees(root, running, &id)
+            .is_some_and(|node| matches!(node.content, NodeContent::Math(_)))
+        {
+            return Err(ClickMiss::MathSource { id, page });
+        }
+        let text_node = find_in_trees(root, running, &id).is_some_and(|node| {
+            matches!(
+                node.content,
+                NodeContent::Text(_) | NodeContent::CodeBlock(_)
+            )
+        });
+        if text_node {
+            let text = body.shown_text(&id).unwrap_or_default();
+            let mut nodes = Vec::new();
+            collect_boxes(page_root, &id, &mut nodes);
+            if let Some(caret) = caret_in_boxes(&nodes, &text, at_x, at_y) {
+                return Ok(caret);
+            }
+            return Err(ClickMiss::Explained(format!(
+                "Clicked '{id}' on a mark that is not part of the text. {NO_NODE_POSITION}"
+            )));
+        }
+        Err(super::click_miss::explain(root, running, &hit.ids))
     }
 
-    fn sync_body_pages(&mut self) {
+    fn open_math_source(&mut self, id: &str, page: usize) {
+        self.clear_body_caret();
+        let node = self.body.as_ref().and_then(|body| {
+            find_in_trees(
+                &body.package().root,
+                &body.package().manifest.running_blocks,
+                id,
+            )
+            .cloned()
+        });
+        let Some(node) = node else {
+            self.edit.set_error(format!(
+                "Clicked formula '{id}', which is not in the document."
+            ));
+            return;
+        };
+        let Some(sel) = k2f_core::selection_of(&node) else {
+            self.edit
+                .set_error(format!("Clicked formula '{id}', which has no TeX source."));
+            return;
+        };
+        self.edit.show_math(&sel, page);
+        self.edit.set_error(tex_status(id));
+    }
+
+    pub(super) fn sync_body_pages(&mut self) {
         self.sync_body(false);
     }
 
-    pub(super) fn sync_body(&mut self, force: bool) {
+    pub(crate) fn sync_body(&mut self, force: bool) {
         let show = force
             || self.body_dirty()
             || self

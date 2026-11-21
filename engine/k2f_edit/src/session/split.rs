@@ -14,7 +14,25 @@ use super::EditSession;
 impl EditSession {
     pub fn enter(&mut self) -> Result<Caret, EditError> {
         self.drop_composition();
+        if let Some(caret) = self.caret.clone() {
+            self.reject_math_typing(&caret.node_id)?;
+        }
         self.delete_selection()?;
+        let Some(caret) = self.caret.clone() else {
+            return Err(EditError::NoCaret);
+        };
+        if self.is_code_block(&caret.node_id) {
+            let body = self.source_text(&caret.node_id).ok_or_else(|| {
+                EditError::Node(k2f_core::NodeEditError::NotText(caret.node_id.clone()))
+            })?;
+            let at = caret.byte_in(&body).ok_or_else(|| {
+                EditError::Validation(format!(
+                    "char index {} is outside '{}'",
+                    caret.char_index, caret.node_id
+                ))
+            })?;
+            return self.insert_bytes(&caret.node_id, at, "\n");
+        }
         self.split_at_caret()
     }
 

@@ -24,6 +24,8 @@ pub struct Popover {
     role: TextBuffer,
     variant: TextBuffer,
     focus: PopoverField,
+    /// Formula source. Save writes TeX through the edit session.
+    math_source: bool,
 }
 
 impl Popover {
@@ -45,7 +47,18 @@ impl Popover {
             } else {
                 PopoverField::Text
             },
+            math_source: false,
         }
+    }
+
+    pub fn for_math(sel: &Selection, page: usize) -> Self {
+        let mut pop = Self::from_selection(sel, page);
+        pop.math_source = true;
+        pop
+    }
+
+    pub fn is_math_source(&self) -> bool {
+        self.math_source
     }
 
     /// Text differs from the value captured when the popover opened.
@@ -239,6 +252,11 @@ impl EditState {
 
     pub fn show(&mut self, sel: &Selection, page: usize) {
         self.popover = Some(Popover::from_selection(sel, page));
+        self.error = None;
+    }
+
+    pub fn show_math(&mut self, sel: &Selection, page: usize) {
+        self.popover = Some(Popover::for_math(sel, page));
         self.error = None;
     }
 }

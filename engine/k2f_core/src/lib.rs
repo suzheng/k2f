@@ -52,8 +52,8 @@ pub use compositing::*;
 pub use content_hash::{hash_content, hash_manifest_semantic};
 pub use engine_identity::{engine_commit_sha, engine_version};
 pub use hit_test::{
-    box_contains, clusters_usable, collect_boxes, hit_char_range, hit_geometry, hit_glyph,
-    hit_layout, hit_page, semantic_ids, with_text_range, Hit,
+    box_contains, clusters_usable, collect_boxes, hit_char_range, hit_decorative, hit_geometry,
+    hit_glyph, hit_layout, hit_page, semantic_ids, with_text_range, Hit,
 };
 pub use layout_hints::*;
 
@@ -97,8 +97,8 @@ pub use svg_text::{
     SVG_TEXT_FORBIDDEN_MSG,
 };
 pub use table_assets::{
-    collapse_tables_to_assets, expand_manifest_tables_with_assets, semantic_tree_needs_assets,
-    table_asset_sources, AssetsMap,
+    collapse_tables_to_assets, expand_manifest_collecting_assets,
+    expand_manifest_tables_with_assets, semantic_tree_needs_assets, table_asset_sources, AssetsMap,
 };
 pub use table_span::{
     table_cell_colspan, table_row_cover, table_row_slots, table_rows_on_page, TableCellSlot,

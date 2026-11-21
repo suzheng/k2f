@@ -49,6 +49,8 @@ pub enum Command {
     ZoomOut,
     ToggleEdit,
     Page,
+    MoveEarlier,
+    MoveLater,
 }
 
 impl Command {
@@ -95,6 +97,8 @@ impl Command {
             Self::ZoomOut => "Zoom out",
             Self::ToggleEdit => "Done",
             Self::Page => "Page number",
+            Self::MoveEarlier => "Move earlier",
+            Self::MoveLater => "Move later",
         }
     }
 
@@ -118,8 +122,15 @@ impl Command {
             Self::New | Self::Save | Self::SaveAs | Self::ExportPdf | Self::ExportPng => {
                 MenuTab::File
             }
-            Self::Undo | Self::Redo | Self::Cut | Self::CopySel | Self::Paste
-            | Self::SelectAll | Self::Find => MenuTab::Edit,
+            Self::Undo
+            | Self::Redo
+            | Self::Cut
+            | Self::CopySel
+            | Self::Paste
+            | Self::SelectAll
+            | Self::Find
+            | Self::MoveEarlier
+            | Self::MoveLater => MenuTab::Edit,
             Self::Paragraph
             | Self::H1
             | Self::H2
@@ -176,6 +187,8 @@ const ALL: &[Command] = &[
     Command::ZoomOut,
     Command::ToggleEdit,
     Command::Page,
+    Command::MoveEarlier,
+    Command::MoveLater,
 ];
 
 const TABS: &[(MenuTab, &str)] = &[
@@ -232,12 +245,7 @@ pub fn layout(
             for (i, cmd) in cmds.into_iter().enumerate() {
                 items.push((
                     cmd,
-                    Rect::new(
-                        tab_rect.x,
-                        y0 + pad as i32 + (i as u32 * ih) as i32,
-                        w,
-                        ih,
-                    ),
+                    Rect::new(tab_rect.x, y0 + pad as i32 + (i as u32 * ih) as i32, w, ih),
                 ));
             }
         }
@@ -298,8 +306,16 @@ pub fn hit_at(chrome: &WordChrome, x: f64, y: f64) -> Option<ChromeHit> {
 
 pub fn point(chrome: &WordChrome, want: ChromeHit) -> Option<(f64, f64)> {
     let rect = match want {
-        ChromeHit::Menu(tab) => chrome.tabs.iter().find(|(id, _)| *id == tab).map(|(_, r)| *r),
-        ChromeHit::Command(cmd) => chrome.items.iter().find(|(id, _)| *id == cmd).map(|(_, r)| *r),
+        ChromeHit::Menu(tab) => chrome
+            .tabs
+            .iter()
+            .find(|(id, _)| *id == tab)
+            .map(|(_, r)| *r),
+        ChromeHit::Command(cmd) => chrome
+            .items
+            .iter()
+            .find(|(id, _)| *id == cmd)
+            .map(|(_, r)| *r),
         ChromeHit::VocabRole(_) | ChromeHit::VocabVariant(_) => chrome
             .picks
             .iter()
@@ -326,14 +342,29 @@ pub fn paint(
         let hot = hover == Some(ChromeHit::Menu(*tab));
         let bg = if hot { 0x4A4A4E } else { 0x3A3A3C };
         fill_round_rect(buf, width, height, *rect, dip(8, scale), bg);
-        let label = TABS.iter().find(|(id, _)| id == tab).map(|(_, s)| *s).unwrap_or("");
+        let label = TABS
+            .iter()
+            .find(|(id, _)| id == tab)
+            .map(|(_, s)| *s)
+            .unwrap_or("");
         draw_text_centered(buf, width, height, *rect, label, 0xF5F5F7, body);
     }
     if chrome.items.is_empty() && chrome.picks.is_empty() {
         return;
     }
     let pad = dip(6, scale) as i32;
-    paint_panel(buf, width, height, scale, pad, &chrome.items.iter().map(|(_, rect)| *rect).collect::<Vec<_>>());
+    paint_panel(
+        buf,
+        width,
+        height,
+        scale,
+        pad,
+        &chrome
+            .items
+            .iter()
+            .map(|(_, rect)| *rect)
+            .collect::<Vec<_>>(),
+    );
     let roles: Vec<Rect> = chrome
         .picks
         .iter()
@@ -348,7 +379,11 @@ pub fn paint(
         .collect();
     if !roles.is_empty() {
         if let Some(menu) = panel_rect(pad, &{
-            let mut all = chrome.items.iter().map(|(_, rect)| *rect).collect::<Vec<_>>();
+            let mut all = chrome
+                .items
+                .iter()
+                .map(|(_, rect)| *rect)
+                .collect::<Vec<_>>();
             all.extend(roles);
             all
         }) {
