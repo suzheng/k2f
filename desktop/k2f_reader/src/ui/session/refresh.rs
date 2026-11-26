@@ -14,13 +14,14 @@ impl Session {
         self.pending_pages.len()
     }
 
-    /// Wake immediately while a changed page still shows the previous bitmap.
+    /// Wake now for a lock page that still shows the previous bitmap, or a body
+    /// page that is on screen with no bitmap. Off-screen body pages wait out a
+    /// quiet gap so filling that queue does not run between keys.
     pub fn page_paint_wake_at(&self) -> Option<Instant> {
-        if self.pending_pages.is_empty() {
-            None
-        } else {
-            Some(Instant::now())
+        if !self.pending_pages.is_empty() || self.deferred_on_screen() {
+            return Some(Instant::now());
         }
+        self.body_prefetch_at
     }
 
     /// Paint one dirty page. Visible pages go first. A failed page stays stale.
@@ -151,6 +152,7 @@ impl Session {
         }
         self.pin_anchor(page);
         self.clear_drag();
+        self.paint_visible_deferred();
     }
 
     fn pin_anchor(&mut self, page: usize) {

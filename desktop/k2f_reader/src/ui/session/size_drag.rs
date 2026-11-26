@@ -129,7 +129,7 @@ impl Session {
         } else {
             self.edit.clear_error();
         }
-        self.sync_body(true);
+        self.sync_body(false);
         true
     }
 
@@ -159,7 +159,7 @@ impl Session {
         match applied {
             Some(Ok(())) => {
                 self.edit.clear_error();
-                self.sync_body(true);
+                self.sync_body(false);
             }
             Some(Err(err)) => self.reject_size_move(err.to_string()),
             None => self.edit.set_error("Not editing.".into()),
@@ -172,7 +172,7 @@ impl Session {
             body.clear_size_preview();
         }
         self.edit.set_error(msg);
-        self.sync_body(true);
+        self.sync_body(false);
     }
 
     fn commit_change(&mut self, change: Pending) -> Result<(), String> {

@@ -509,6 +509,7 @@ impl ApplicationHandler<Wake> for Gui {
         if self.session.tick_display_lod()
             || self.session.tick_geometry_check()
             || self.session.tick_page_paint()
+            || self.session.tick_body_raster()
         {
             self.redraw();
         }

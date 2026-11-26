@@ -28,6 +28,17 @@ impl EditSession {
         self.memory.items_recomputed()
     }
 
+    /// The two `prepared_manifest` calls in the last committed text edit:
+    /// validation, then relayout. Layout is not included.
+    pub fn prepare_times(&self) -> (std::time::Duration, std::time::Duration) {
+        (self.prepare_validate, self.prepare_relayout)
+    }
+
+    /// `layout_with_memory` in the last relayout. Manifest preparation is excluded.
+    pub fn layout_time(&self) -> std::time::Duration {
+        self.layout_time
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.package.root != self.base_root
             || self.package.manifest.running_blocks != self.base_running

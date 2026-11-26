@@ -1,4 +1,5 @@
 mod common;
+mod layout_rgba;
 
 use k2f_core::{
     Border, BorderEdge, BorderStyle, BoxDecoration, Fill, FillRef, GeometryNode, GradientStop,

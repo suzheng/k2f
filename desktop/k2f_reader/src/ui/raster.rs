@@ -33,14 +33,18 @@ impl Raster {
     }
 
     pub fn from_rgba(img: &RgbaImage) -> Self {
-        let raw = img.as_raw();
-        let mut pixels = Vec::with_capacity(raw.len() / 4);
-        for px in raw.chunks_exact(4) {
+        Self::from_rgba_bytes(img.width(), img.height(), img.as_raw())
+    }
+
+    /// Straight RGBA8888, row-major. Alpha is dropped; only R, G, and B are kept.
+    pub fn from_rgba_bytes(width: u32, height: u32, rgba: &[u8]) -> Self {
+        let mut pixels = Vec::with_capacity(rgba.len() / 4);
+        for px in rgba.chunks_exact(4) {
             pixels.push(xrgb(px[0], px[1], px[2]));
         }
         Self {
-            width: img.width(),
-            height: img.height(),
+            width,
+            height,
             pixels,
         }
     }

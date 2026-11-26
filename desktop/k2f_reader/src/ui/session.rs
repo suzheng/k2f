@@ -28,6 +28,8 @@ use crate::copy::{slices_at, span_contains, CopyPayload, RectPt};
 use crate::AppState;
 
 mod body;
+mod body_defer;
+mod body_raster;
 mod click_miss;
 mod idle;
 mod page_key;
@@ -113,6 +115,15 @@ pub struct Session {
     body_press: Option<k2f_edit::Caret>,
     /// Page bitmaps come from the edit session, not the lock on disk.
     body_raster: bool,
+    /// Layout the body bitmaps were painted from. Absent while they still come from the lock.
+    body_paint: Option<body_raster::BodyPaint>,
+    /// Pages rastered by the latest body sync, ascending. A kept page is not listed.
+    last_body_rasters: Vec<usize>,
+    /// Dirty body pages with no bitmap for the current layout. Not the lock queue.
+    body_deferred: Vec<usize>,
+    /// When the next off-screen deferred page may be rastered. Absent if the queue is empty.
+    /// A quiet gap, so filling that queue does not run between keys.
+    body_prefetch_at: Option<Instant>,
     /// Page index of the painted stack. The lock's page index cannot pass the old page count.
     nav_page: usize,
     /// Changed pages still showing the previous bitmap, visible ones first.
@@ -170,6 +181,10 @@ impl Session {
             body: None,
             body_press: None,
             body_raster: false,
+            body_paint: None,
+            last_body_rasters: Vec::new(),
+            body_deferred: Vec::new(),
+            body_prefetch_at: None,
             nav_page: 0,
             pending_pages: Vec::new(),
             paint_anchor: None,
@@ -244,6 +259,10 @@ impl Session {
         self.body = None;
         self.body_press = None;
         self.body_raster = false;
+        self.body_paint = None;
+        self.body_deferred.clear();
+        self.body_prefetch_at = None;
+        self.last_body_rasters.clear();
         Ok(())
     }
 
@@ -370,12 +389,14 @@ impl Session {
         self.win_h = h.max(1);
         self.clamp_scroll();
         self.sync_page();
+        self.paint_visible_deferred();
     }
 
     pub fn set_scale(&mut self, scale: f32) {
         self.scale = scale.max(0.1);
         self.clamp_scroll();
         self.sync_page();
+        self.paint_visible_deferred();
     }
 
     pub fn scale(&self) -> f32 {
@@ -387,7 +408,36 @@ impl Session {
     }
 
     pub fn official_pixel_at(&self, page: usize, x: u32, y: u32) -> Option<u32> {
-        self.pages.get(page)?.baseline.get(x, y)
+        self.pages.get(page)?.pixel(x, y)
+    }
+
+    /// Pages whose baseline was rastered by the latest body sync.
+    #[doc(hidden)]
+    pub fn last_body_rasters(&self) -> &[usize] {
+        &self.last_body_rasters
+    }
+
+    /// Official baseline for `page`: width, height, and row-major XRGB.
+    #[doc(hidden)]
+    pub fn page_baseline(&self, page: usize) -> Option<(u32, u32, &[u32])> {
+        self.pages.get(page)?.baseline_pixels()
+    }
+
+    /// Mark a zoom layer so a test can see whether a slot was kept whole.
+    #[doc(hidden)]
+    pub fn paint_display_marker(&mut self, page: usize) {
+        let Some(slot) = self.pages.get_mut(page) else {
+            return;
+        };
+        let (width, height) = slot.layout_size();
+        slot.set_display(4.0, Raster::blank(width, height, 0x00FF_0000));
+    }
+
+    #[doc(hidden)]
+    pub fn has_page_display(&self, page: usize) -> bool {
+        self.pages
+            .get(page)
+            .is_some_and(|slot| slot.display.is_some())
     }
 
     /// Continuous UI zoom. Layout updates immediately; display paint is debounced.
@@ -434,6 +484,7 @@ impl Session {
         }
         self.clamp_scroll();
         self.sync_page();
+        self.paint_visible_deferred();
     }
 
     /// Window X at the center of the page stage (stepped zoom).
@@ -486,6 +537,7 @@ impl Session {
         self.scroll_y += dy;
         self.clamp_scroll();
         self.sync_page();
+        self.paint_visible_deferred();
     }
 
     pub fn scroll_by_x(&mut self, dx: f64) {
@@ -496,6 +548,7 @@ impl Session {
         self.close_export_menu();
         self.scroll_x += dx;
         self.clamp_scroll();
+        self.paint_visible_deferred();
     }
 
     pub fn jump_to_page(&mut self, page: usize) {
@@ -1471,6 +1524,9 @@ impl Session {
         let mut buf = vec![LETTERBOX; n];
         let views = self.all_views(win_w, win_h);
         for (page, slot) in self.pages.iter().enumerate() {
+            if !slot.is_painted() {
+                continue;
+            }
             let Some(view) = views.get(page) else {
                 continue;
             };
@@ -1737,7 +1793,11 @@ impl Session {
     fn reload_pages(&mut self) -> anyhow::Result<()> {
         self.pages.clear();
         self.pending_pages.clear();
+        self.body_deferred.clear();
+        self.body_prefetch_at = None;
+        self.last_body_rasters.clear();
         self.paint_anchor = None;
+        self.body_paint = None;
         self.zoom_changed_at = None;
         let count = self.app.as_ref().map(|app| app.page_count()).unwrap_or(0);
         for i in 0..count {
@@ -1759,6 +1819,9 @@ impl Session {
         let win_h = self.win_h;
         let mut jobs: Vec<(usize, bool)> = Vec::new();
         for (page, slot) in self.pages.iter().enumerate() {
+            if !slot.is_painted() {
+                continue;
+            }
             let Some(view) = views.get(page) else {
                 continue;
             };

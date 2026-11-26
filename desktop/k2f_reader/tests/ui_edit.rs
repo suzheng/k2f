@@ -2,6 +2,12 @@
 
 mod common;
 
+#[path = "ui_edit/unchanged_raster.rs"]
+mod unchanged_raster;
+
+#[path = "ui_edit/reflow_raster.rs"]
+mod reflow_raster;
+
 use k2f_paint::OpenedDocument;
 use k2f_reader::ui::{Action, ChromeHit, Session};
 use k2f_reader::AppState;

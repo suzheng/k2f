@@ -13,6 +13,7 @@ use k2f_package::Package;
 use k2f_text::FontLibrary;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use crate::error::{validation, EditError};
 use crate::txn::{History, NodeSnap, TreeRev, TreeSnap};
@@ -66,6 +67,11 @@ pub struct EditSession {
     preedit: String,
     preview: Option<SessionLayout>,
     relayouts: u64,
+    /// `prepared_manifest` inside the last validation, then the one inside relayout.
+    prepare_validate: Duration,
+    prepare_relayout: Duration,
+    /// `layout_with_memory` in the last relayout. Manifest preparation is excluded.
+    layout_time: Duration,
     undo: Vec<History>,
     redo: Vec<History>,
     /// Last Copy. Paste reads this. Not part of State A.
@@ -128,6 +134,9 @@ impl EditSession {
             preedit: String::new(),
             preview: None,
             relayouts: 0,
+            prepare_validate: Duration::ZERO,
+            prepare_relayout: Duration::ZERO,
+            layout_time: Duration::ZERO,
             undo: Vec::new(),
             redo: Vec::new(),
             clipboard: None,
@@ -209,8 +218,11 @@ impl EditSession {
 
     fn relayout_ids(&mut self, dirty: Option<&[String]>) -> Result<(), EditError> {
         self.relayouts += 1;
+        let started = Instant::now();
         let prepared = self.prepared_manifest()?;
+        self.prepare_relayout = started.elapsed();
         validate_manifest(&prepared, &self.vocab)?;
+        let started = Instant::now();
         self.layout = layout_of(
             &self.font_lib,
             &self.theme,
@@ -219,6 +231,7 @@ impl EditSession {
             dirty,
             true,
         )?;
+        self.layout_time = started.elapsed();
         Ok(())
     }
 
@@ -470,10 +483,14 @@ impl EditSession {
         };
         // The live root is already expanded. This checks the same copy compile
         // lays out, so a cell edit is judged as inline text.
-        if let Err(err) = self.validate_current() {
-            self.restore(&before)?;
-            return Err(err);
-        }
+        let prepare_validate = match self.validate_current() {
+            Ok(elapsed) => elapsed,
+            Err(err) => {
+                self.restore(&before)?;
+                return Err(err);
+            }
+        };
+        self.prepare_validate = prepare_validate;
         if let Err(err) = self.apply_txn(&EditTxn::Text {
             node_id: node_id.to_string(),
         }) {
@@ -636,8 +653,13 @@ impl EditSession {
             .map_err(EditError::Layout)
     }
 
-    fn validate_current(&self) -> Result<(), EditError> {
-        validate_manifest(&self.prepared_manifest()?, &self.vocab)
+    /// Time only `prepared_manifest`. Validation of that copy is not included.
+    fn validate_current(&self) -> Result<Duration, EditError> {
+        let started = Instant::now();
+        let prepared = self.prepared_manifest()?;
+        let elapsed = started.elapsed();
+        validate_manifest(&prepared, &self.vocab)?;
+        Ok(elapsed)
     }
 }
 

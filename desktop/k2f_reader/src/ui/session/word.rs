@@ -235,7 +235,7 @@ impl Session {
             .as_mut()
             .ok_or_else(|| "not editing".to_string())?;
         op(body).map_err(|err| err.to_string())?;
-        self.sync_body(true);
+        self.sync_body(false);
         Ok(())
     }
 
@@ -262,7 +262,7 @@ impl Session {
             .ok_or_else(|| "not editing".to_string())?;
         body.set_role(&id, role, None)
             .map_err(|err| err.to_string())?;
-        self.sync_body(true);
+        self.sync_body(false);
         Ok(())
     }
 
@@ -277,7 +277,7 @@ impl Session {
         self.body = Some(k2f_edit::EditSession::open(package).map_err(|err| err.to_string())?);
         self.source_path = None;
         self.staged_save = None;
-        self.sync_body(true);
+        self.sync_body(false);
         Ok(())
     }
 
@@ -292,7 +292,7 @@ impl Session {
             .as_mut()
             .ok_or_else(|| "not editing".to_string())?;
         body.set_caret_role(&role).map_err(|err| err.to_string())?;
-        self.sync_body(true);
+        self.sync_body(false);
         Ok(())
     }
 
@@ -308,7 +308,7 @@ impl Session {
             .ok_or_else(|| "not editing".to_string())?;
         body.set_caret_variant(&variant)
             .map_err(|err| err.to_string())?;
-        self.sync_body(true);
+        self.sync_body(false);
         Ok(())
     }
 

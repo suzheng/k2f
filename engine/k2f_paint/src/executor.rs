@@ -126,6 +126,77 @@ pub fn render_lockfile_page_rgba(
     ))
 }
 
+/// One session page after the opaque-white raster and before PNG decode.
+pub struct PagePixmap {
+    pixmap: Pixmap,
+}
+
+impl PagePixmap {
+    pub fn width(&self) -> u32 {
+        self.pixmap.width()
+    }
+
+    pub fn height(&self) -> u32 {
+        self.pixmap.height()
+    }
+
+    /// Same `Pixmap::encode_png` call [`render_layout_page_to_png`] makes.
+    pub fn encode_png(&self) -> Result<Vec<u8>, PaintError> {
+        self.pixmap
+            .encode_png()
+            .map_err(|err| PaintError::Png(err.to_string()))
+    }
+
+    pub fn to_rgba8(&self) -> Vec<u8> {
+        crate::rgb::pixmap_to_rgba8(&self.pixmap)
+    }
+}
+
+/// Raster one session page with faces from [`load_faces`].
+///
+/// Clear color matches [`render_layout_page_to_png`]: opaque white.
+/// Encoding is [`PagePixmap::encode_png`], so a caller can time the two apart.
+pub fn rasterize_layout_page(
+    geometry: &LayoutResult,
+    plan: &RenderPlan,
+    page_idx: usize,
+    scale: f32,
+    faces: &HashMap<String, Face<'_>>,
+    images: &BTreeMap<String, Vec<u8>>,
+) -> Result<PagePixmap, PaintError> {
+    if k2f_core::render_plan_has_unknown_ops(plan) {
+        return Err(PaintError::UnknownOp);
+    }
+    require_positive_scale(scale)?;
+    let pixmap = render_layout_page_pixmap(
+        geometry,
+        plan,
+        page_idx,
+        scale,
+        faces,
+        images,
+        Color::from_rgba8(255, 255, 255, 255),
+    )?;
+    Ok(PagePixmap { pixmap })
+}
+
+/// One session page as straight RGBA, using faces from [`load_faces`].
+///
+/// Clears to the same opaque white as [`render_layout_page_to_png`], then
+/// [`pixmap_to_rgba8`](crate::rgb::pixmap_to_rgba8). RGB matches that PNG after
+/// decode. This is not [`render_lockfile_page_rgba`], which clears transparent.
+pub fn rasterize_layout_page_rgba(
+    geometry: &LayoutResult,
+    plan: &RenderPlan,
+    page_idx: usize,
+    scale: f32,
+    faces: &HashMap<String, Face<'_>>,
+    images: &BTreeMap<String, Vec<u8>>,
+) -> Result<(u32, u32, Vec<u8>), PaintError> {
+    let pixmap = rasterize_layout_page(geometry, plan, page_idx, scale, faces, images)?;
+    Ok((pixmap.width(), pixmap.height(), pixmap.to_rgba8()))
+}
+
 /// Paint one page of a session layout. Same pixels as the lock path for the same
 /// geometry, plan, fonts, and assets. No hash and no ZIP.
 pub fn render_layout_page_to_png(
@@ -141,18 +212,7 @@ pub fn render_layout_page_to_png(
     }
     require_positive_scale(scale)?;
     let faces = load_faces(fonts)?;
-    let pixmap = render_layout_page_pixmap(
-        geometry,
-        plan,
-        page_idx,
-        scale,
-        &faces,
-        images,
-        Color::from_rgba8(255, 255, 255, 255),
-    )?;
-    pixmap
-        .encode_png()
-        .map_err(|e| PaintError::Png(e.to_string()))
+    rasterize_layout_page(geometry, plan, page_idx, scale, &faces, images)?.encode_png()
 }
 
 pub fn render_lockfile_page_to_png(

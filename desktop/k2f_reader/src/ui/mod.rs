@@ -46,6 +46,7 @@ pub use hud::{
 };
 pub use input::{accept_key, key_action, next_zoom_step, Action, KeyBind};
 pub use open_path::path_from_open_string;
+pub use raster::decode_png;
 pub use scroll::{clamp_scroll, line_delta_px, wheel_y_to_scroll, LINE_PX};
 pub use session::{PointerCursor, Session};
 pub use stack::{content_height, content_viewport_w, page_at_scroll, page_tops, PAGE_GAP};

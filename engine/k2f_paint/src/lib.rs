@@ -25,8 +25,9 @@ pub use decoration::{decoration_lines, TextDecorationLine};
 pub use document::{OpenedDocument, OFFICIAL_PNG_SCALE};
 pub use error::PaintError;
 pub use executor::{
-    load_faces, rasterize_lockfile_page_rgb, render_layout_page_to_png, render_lockfile_page_rgb,
-    render_lockfile_page_rgba, render_lockfile_page_to_png, single_font_map,
+    load_faces, rasterize_layout_page, rasterize_layout_page_rgba, rasterize_lockfile_page_rgb,
+    render_layout_page_to_png, render_lockfile_page_rgb, render_lockfile_page_rgba,
+    render_lockfile_page_to_png, single_font_map, PagePixmap,
 };
 pub use export::{
     document_markdown, export_pages_jpeg, export_pages_jpeg_official, export_pages_png,

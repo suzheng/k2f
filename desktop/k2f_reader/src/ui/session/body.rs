@@ -2,8 +2,6 @@
 
 use super::super::blit::blend_rect;
 use super::super::draw::{fill_rect, Rect};
-use super::super::page_slot::PageSlot;
-use super::super::raster::{decode_png, Raster};
 use super::super::stack::hit_index;
 use super::Session;
 use crate::copy::{CopyPayload, SelectedNode};
@@ -12,7 +10,6 @@ use k2f_core::{collect_boxes, find_in_trees, hit_layout, NodeContent, Pt};
 use k2f_edit::{caret_in_boxes, Caret, NO_NODE_POSITION};
 
 use super::click_miss::{tex_status, ClickMiss};
-use k2f_paint::OFFICIAL_PNG_SCALE;
 use std::path::Path;
 
 const CARET_INK: u32 = 0xFF1A1A1A;
@@ -185,7 +182,7 @@ impl Session {
         match result {
             Some(Ok(_)) => {
                 self.edit.clear_error();
-                self.sync_body(true);
+                self.sync_body_pages();
             }
             Some(Err(err)) => self.edit.set_error(err.to_string()),
             None => {}
@@ -633,44 +630,23 @@ impl Session {
             }
             return;
         }
-        let scale = OFFICIAL_PNG_SCALE;
-        let mut pngs = Vec::new();
-        let mut failed = None;
-        if let Some(body) = self.body.as_ref() {
-            let shown = body.shown_layout();
-            pngs.reserve(shown.geometry.pages.len());
-            for page in 0..shown.geometry.pages.len() {
-                match k2f_paint::render_layout_page_to_png(
-                    &shown.geometry,
-                    &shown.render_plan,
-                    page,
-                    scale,
-                    body.fonts(),
-                    &body.package().assets,
-                ) {
-                    Ok(png) => pngs.push(png),
-                    Err(err) => {
-                        failed = Some(err.to_string());
-                        break;
+        // `force` is the idle repair: every dirty page, now. A key passes
+        // false and leaves off-screen pages until scroll or an idle frame.
+        match self.raster_body_pages(!force) {
+            Ok(()) => {
+                self.body_raster = true;
+                self.pending_pages.clear();
+                self.zoom_changed_at = None;
+                self.clamp_scroll();
+                for page in self.paint_visible_deferred() {
+                    if !self.last_body_rasters.contains(&page) {
+                        self.last_body_rasters.push(page);
                     }
                 }
+                self.last_body_rasters.sort_unstable();
             }
+            Err(err) => self.edit.set_error(err),
         }
-        if let Some(err) = failed {
-            self.edit.set_error(err);
-            return;
-        }
-        let mut pages = Vec::with_capacity(pngs.len());
-        for png in pngs {
-            let Ok(img) = decode_png(&png) else {
-                return;
-            };
-            pages.push(PageSlot::from_baseline(Raster::from_rgba(&img)));
-        }
-        self.pages = pages;
-        self.body_raster = true;
-        self.zoom_changed_at = None;
-        self.clamp_scroll();
     }
 
     /// Page millipts in the frame that placed the page. `scaled_size` drops the left letterbox.
