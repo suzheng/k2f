@@ -10,12 +10,22 @@ Entries follow [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2025-12-08
+
+SDK and engine **1.0.0** — format contract remains [Spec 0.3](docs/spec/k2f-v0.3.md).
+
 ### Added
 
+- **`k2f_edit` and desktop Reader editing:** caret navigation, undo, reorder, box sizing, structured node inserts, form fill, popover edits, anchored zoom, horizontal pan, incremental reload paint, and off-screen paint deferral.
+- **`k2f sync`:** author baseline (`tmp/author-base.json`) with `SYNC_IN_SYNC`, `SYNC_SOURCE_DIRTY`, `SYNC_REFRESHED`, and `SYNC_CONFLICT`; `pack --force` and `sync --keep package` resolution paths.
 - Spec [EBNF appendix](docs/spec/k2f-v0.3.ebnf) for package paths, semantic node skeleton, and theme outline (JSON Schema remains the field contract).
 - SchemaStore export under `schema/schemastore/` and [ecosystem guide](docs/ecosystem/schemastore.md) for IDE catalog submission.
 
-## [0.3.3] - 2026-10-15
+### Changed
+
+- Golden fixtures: root-level `grid` layouts nest under `root.grid` to match document-flow compile rules.
+
+## [0.3.3] - 2025-10-15
 
 ### Added
 
@@ -181,7 +191,10 @@ Entries follow [Keep a Changelog](https://keepachangelog.com/).
 - Six agent skills under `skills/` (later unified; see 0.1.1)
 - Public documentation under `docs/` and integrity policy in [SECURITY.md](SECURITY.md)
 
-[Unreleased]: https://github.com/suzheng/k2f/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/suzheng/k2f/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/suzheng/k2f/releases/tag/v1.0.0
+[0.3.3]: https://github.com/suzheng/k2f/releases/tag/v0.3.3
+[0.3.2]: https://github.com/suzheng/k2f/releases/tag/v0.3.2
 [0.3.1]: https://github.com/suzheng/k2f/releases/tag/v0.3.1
 [0.3.0]: https://github.com/suzheng/k2f/releases/tag/v0.3.0
 [0.2.4]: https://github.com/suzheng/k2f/releases/tag/v0.2.4

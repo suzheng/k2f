@@ -6,7 +6,7 @@ K2F (Key-to-Flow) is a ZIP document format. Authors write **meaning** as JSON. O
 
 This page is the readable contract: container layout, processing, integrity, and rules JSON Schema cannot express. Exact fields live in the format JSON Schemas (`schema/*.json` in the repo). How to write a package: [Authoring](../authoring/text.md) and [Allowed keys](../../skills/core/k2f/references/writing/fields.md). Engine matching: [COMPATIBILITY.md](../../COMPATIBILITY.md).
 
-This spec line is released with **K2F SDK 0.3.x** (Rust engine, Python `k2f`, npm `@openk2f/k2f`). SDK patch releases keep this document unless embedded schemas or the lock format change. Each compiled lock still records **`engine_version`** (full compiler semver) for `appearance_hash` — that is provenance, not a second public spec number.
+This spec line is implemented by **K2F SDK 1.0.x** and later (Rust engine, Python `k2f`, npm `@openk2f/k2f`). SDK semver can advance while this document stays at `0.3` unless embedded schemas or the lock format change. Each compiled lock still records **`engine_version`** (full compiler semver) for `appearance_hash` — that is provenance, not a second public spec number.
 
 A breaking change to schemas or the lock format bumps this spec version and ships in the same SDK release.
 
