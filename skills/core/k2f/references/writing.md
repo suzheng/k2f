@@ -50,7 +50,7 @@ The images should have the highest aesthetic standard.
 
    Shared type, color, and spacing go in the first file. See [Content and design](../SKILL.md#content-and-design).
 2. **Get a workspace.** Probe once, stop at the first hit. Kind mismatch, missing tools, or download failure → do not retry; go to the next row.
-   1. User gave a `.K2F` or an unpacked author dir → `k2f unpack existing.K2F -o ./out/doc/source` (do **not** use `--include-lock`; author dirs must not contain lock or embedded `schema/`) or use the existing `source/` directory. For patches, skip step 1 unless the brief changes that page or section.
+   1. User gave a `.K2F` or an unpacked author dir. Both `source/` and the `.K2F` exist → `k2f sync --source ./out/doc/source --package ./out/doc/doc.K2F` before any edit (`SYNC_CONFLICT`: stop and ask; `--keep package` or `k2f pack --force`). Only a `.K2F` → `k2f unpack existing.K2F -o ./out/doc/source` into an empty directory (no `--include-lock`). For patches, skip step 1 unless the brief changes that page or section.
    2. User gave a Gallery URL (`<origin>/gallery/<slug>`) or package URL → fetch `<origin>/api/gallery/templates/<slug>` (or package URL) via `curl`/`fetch` to `./out/doc/template.K2F`, then unpack as in (1). Do not load the ZIP into context.
    3. Site MCP already connected (`list_templates` / `download_template`) **and** a catalog `kind` matches the deliverable → download the package URL to a `.K2F`, then unpack as in (1). See [Optional Gallery](#optional-gallery-mcp).
    4. Otherwise: `python scripts/init_package.py --workspace ./out/doc --title "…" --page a4` — creates `source/` (starter tree + core theme + Roboto) and `tmp/`. Empty dirs and notes-only dirs (`content_and_design_*.md` in `source/`) are OK; an existing package is not. `--dir` still inits a package tree directly when you already have the author path.
@@ -110,6 +110,7 @@ Keep structure in `content/root.json`; add `{ "include": "content/<slug>.json" }
 | New workspace | `init_package.py --workspace … --title … --page …` (creates `source/` + `tmp/`) |
 | New author dir | `init_package.py --dir … --title … --page …` (package tree only) |
 | Unpack `.K2F` | `k2f unpack file.K2F -o ./dir/source` |
+| Sync source with `.K2F` | `k2f sync --source ./out/doc/source --package ./out/doc/doc.K2F` |
 | Pack + compile + verify + PNG | `pack_verify.py <source> -o <workspace>/<name>.K2F --render preview.png` (PNG → `<workspace>/tmp/`) |
 | Extra pages | written as `preview-1.png` … next to `--render` (or `k2f render --page N`) |
 | Single-page poster check | `pack_verify.py … --expect-pages 1 --render preview.png` |

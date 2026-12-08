@@ -23,6 +23,7 @@ Fix the **semantic tree** or **theme**. Shapes: [`catalog/content/ex_*.json`](..
 | `INVALID_ARGUMENT` | Catch-all for many compile failures — read **message**. `root layout type … is not document flow` (grid, overlay, columns, or horizontal stack on root): keep starter `id: root` omitted/`stack` (vertical); paste the catalog fragment into `children`. Do not replace `content/root.json` with `ex_poster_shell.json` / `ex_grid.json` / `ex_overlay.json` / `ex_columns.json` / `ex_end_block.json`. |
 | `PDF_IS_NOT_A_SOURCE` | Do not import PDF as K2F source |
 | `UNSPLITTABLE_OVERFLOW` | Unsplittable node (e.g. `break_inside: avoid`, overlay, grid, **padded columns**) taller than one page content box, **or text wider than its line**. A line width of 0 (grid cell or padding narrower than the text) fails immediately and names the node — it does not spin. Often `layout.height` shell + role padding + a child also sized to full page, or a page-height `avoid` **stack** with large `padding_pt` — copy `ex_poster_shell.json` (`page_shell`); `inner_h = height − pad_t − pad_b`; do not re-declare page height on children. A `pt` track is a cell, not a gutter: the next child lands in it. Use `column_gap` for the gap. Article columns: unpadded `columns` + `column_span: "all"`, not a padded role |
+| `SYNC_CONFLICT` | `source/` and the `.K2F` both differ from `tmp/author-base.json` (or there is no baseline and they differ). Stop. Ask which side wins: `k2f sync --keep package` or `k2f pack --force` |
 
 ## Compile stderr (not AgentError)
 

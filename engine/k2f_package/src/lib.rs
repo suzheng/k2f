@@ -1,3 +1,4 @@
+mod author_sync;
 mod error;
 mod fonts;
 mod includes;
@@ -17,6 +18,10 @@ mod verify;
 mod write_dir;
 mod zip_store;
 
+pub use author_sync::{
+    author_hash, baseline_path, decide_sync, overlay_author, read_baseline, write_baseline,
+    SyncState,
+};
 pub use error::{
     PackageError, VerifyStatus, CODE_APPEARANCE_CHANGED, CODE_CONTENT_CHANGED,
     CODE_ENGINE_MISMATCH, CODE_FONT_MISSING, CODE_IMAGE_SIZE, CODE_NODE_ID,

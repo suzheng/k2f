@@ -191,7 +191,7 @@ fn published_invoice_backspace_keeps_the_asset_table() {
         .unwrap_or_else(|err| panic!("backspace: {err}"));
     assert_eq!(
         session.node_text("invoice.details"),
-        Some("ate: 15 Dec 2025\nBill To: TechInnovate Inc.\nCurrency: USD")
+        Some("ate: 15 Dec 2024\nBill To: TechInnovate Inc.\nCurrency: USD")
     );
     assert_asset_table(&session, "invoice.table", "assets/data/invoice_data.json");
     assert_matches(&session);

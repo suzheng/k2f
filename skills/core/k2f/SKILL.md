@@ -26,6 +26,8 @@ Read **one** reference file for the task. Do not load all workflows.
 
 **Writing** (default): one loop — get a workspace (`source/` author package + deliverables at the root), edit JSON like source code, copy shapes from [`catalog/content/ex_*.json`](catalog/content/) into root `children` (do not replace `content/root.json` with a fragment), and `scripts/pack_verify.py`. The author directory is `k2f unpack … -o ./out/doc/source` (user `.K2F` or a Gallery package), or [`starter/`](starter/) via `scripts/init_package.py --workspace ./out/doc` when nothing matches.
 
+Desktop Reader writes only the `.K2F`. If `source/` and that file both exist, run `k2f sync --source <source> --package <file.K2F>` before editing. On `SYNC_CONFLICT`, stop and ask (`k2f sync --keep package` or `k2f pack --force`).
+
 - Do **not** use `Editor.insert_node` on an unpacked author directory — that API follows a narrower agent dialect; JSON authoring uses the full format schema validated at pack time.
 - Text `modifiers` need `intent` plus UTF-8 **byte** `range` — always run [`scripts/modifier_range.py`](scripts/modifier_range.py); never hand-count (especially across `\n`).
 - Fillable blanks/checkboxes: copy [`catalog/content/ex_form.json`](catalog/content/ex_form.json) (never `____` or `□`).

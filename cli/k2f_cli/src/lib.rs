@@ -6,8 +6,9 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 use k2f_layout::compile_outcome;
 use k2f_package::{
-    bundled_schema_files, generate_secret_key, inspect_package, load_dir, pack_bytes, sign_package,
-    unpack_bytes, utc_unix_seconds, write_dir, SecretKey, WriteDirOpts,
+    author_hash, bundled_schema_files, decide_sync, generate_secret_key, inspect_package, load_dir,
+    overlay_author, pack_bytes, read_baseline, sign_package, unpack_bytes, utc_unix_seconds,
+    write_baseline, write_dir, SecretKey, SyncState, WriteDirOpts,
 };
 use k2f_paint::{OpenedDocument, OFFICIAL_PNG_SCALE};
 use k2f_pdf::{export_opened, PdfExportOptions, PdfScale, DEFAULT_EXPORT_SCALE};
@@ -32,6 +33,19 @@ enum Commands {
         source: PathBuf,
         #[arg(short, long)]
         output: PathBuf,
+        /// Overwrite an existing .K2F even when it differs from the baseline.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Compare source/ with a packed .K2F before editing. Writes nothing on conflict.
+    Sync {
+        #[arg(long)]
+        source: PathBuf,
+        #[arg(long)]
+        package: PathBuf,
+        /// On conflict, refresh source from the package.
+        #[arg(long, value_enum)]
+        keep: Option<SyncKeep>,
     },
     /// Unpack a .K2F package to a source directory.
     Unpack {
@@ -133,6 +147,11 @@ enum Commands {
     },
 }
 
+#[derive(Copy, Clone, clap::ValueEnum)]
+enum SyncKeep {
+    Package,
+}
+
 #[derive(Subcommand)]
 enum SchemaCommands {
     /// Write the five format schema files to a directory.
@@ -156,11 +175,16 @@ where
 
 fn dispatch(command: Commands) -> anyhow::Result<()> {
     match command {
-        Commands::Pack { source, output } => {
-            let pkg = load_dir(&source)?;
-            fs::write(&output, pack_bytes(&pkg)?)?;
-            eprintln!("packed {}", output.display());
-        }
+        Commands::Pack {
+            source,
+            output,
+            force,
+        } => cmd_pack(&source, &output, force)?,
+        Commands::Sync {
+            source,
+            package,
+            keep,
+        } => cmd_sync(&source, &package, keep)?,
         Commands::Unpack {
             package,
             output,
@@ -175,6 +199,7 @@ fn dispatch(command: Commands) -> anyhow::Result<()> {
                     include_schema: false,
                 },
             )?;
+            write_baseline(&package, &author_hash(&pkg)?)?;
             eprintln!("unpacked {}", output.display());
         }
         Commands::Compile { package } => {
@@ -390,4 +415,75 @@ fn dispatch(command: Commands) -> anyhow::Result<()> {
         },
     }
     Ok(())
+}
+
+fn cmd_pack(source: &std::path::Path, output: &std::path::Path, force: bool) -> anyhow::Result<()> {
+    let src = load_dir(source)?;
+    let source_hash = author_hash(&src)?;
+    if output.is_file() && !force {
+        let packed = unpack_bytes(&fs::read(output)?)?;
+        let package_hash = author_hash(&packed)?;
+        let baseline = read_baseline(output)?;
+        match decide_sync(&source_hash, Some(&package_hash), baseline.as_deref()) {
+            SyncState::PackageDirty => sync_conflict(
+                "the .K2F changed since tmp/author-base.json. Run k2f sync before pack.",
+            ),
+            SyncState::Conflict => sync_conflict(
+                "source and the .K2F both differ from tmp/author-base.json. Stop and ask. k2f sync --keep package, or k2f pack --force.",
+            ),
+            SyncState::InSync | SyncState::SourceDirty | SyncState::NoPackage => {}
+        }
+    }
+    fs::write(output, pack_bytes(&src)?)?;
+    let written = unpack_bytes(&fs::read(output)?)?;
+    write_baseline(output, &author_hash(&written)?)?;
+    eprintln!("packed {}", output.display());
+    Ok(())
+}
+
+fn cmd_sync(
+    source: &std::path::Path,
+    package: &std::path::Path,
+    keep: Option<SyncKeep>,
+) -> anyhow::Result<()> {
+    let src = load_dir(source)?;
+    let source_hash = author_hash(&src)?;
+    if !package.is_file() {
+        println!("SYNC_IN_SYNC");
+        return Ok(());
+    }
+    let packed = unpack_bytes(&fs::read(package)?)?;
+    let package_hash = author_hash(&packed)?;
+    let baseline = read_baseline(package)?;
+    let state = decide_sync(&source_hash, Some(&package_hash), baseline.as_deref());
+    let keep_package = matches!(keep, Some(SyncKeep::Package));
+    let refresh = match state {
+        SyncState::PackageDirty => true,
+        SyncState::Conflict | SyncState::SourceDirty if keep_package => true,
+        _ => false,
+    };
+    if refresh {
+        overlay_author(&packed, source)?;
+        write_baseline(package, &package_hash)?;
+        println!("SYNC_REFRESHED");
+        return Ok(());
+    }
+    match state {
+        SyncState::Conflict => sync_conflict(
+            "source and the .K2F both differ from tmp/author-base.json. Stop and ask. k2f sync --keep package, or k2f pack --force.",
+        ),
+        SyncState::InSync => {
+            write_baseline(package, &package_hash)?;
+            println!("SYNC_IN_SYNC");
+        }
+        SyncState::SourceDirty => println!("SYNC_SOURCE_DIRTY"),
+        SyncState::NoPackage | SyncState::PackageDirty => println!("SYNC_IN_SYNC"),
+    }
+    Ok(())
+}
+
+fn sync_conflict(detail: &str) -> ! {
+    println!("SYNC_CONFLICT");
+    eprintln!("SYNC_CONFLICT: {detail}");
+    std::process::exit(1);
 }

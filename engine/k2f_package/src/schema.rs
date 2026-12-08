@@ -521,10 +521,9 @@ mod tests {
 
     #[test]
     fn official_blank_theme_accepts_form_field_role() {
-        let theme: Value = serde_json::from_str(include_str!(
-            "../../../templates/blank/styles/theme.json"
-        ))
-        .unwrap();
+        let theme: Value =
+            serde_json::from_str(include_str!("../../../templates/blank/styles/theme.json"))
+                .unwrap();
         assert!(theme["roles"]["form_field"]["variants"]["underline"].is_object());
         validate_theme_json(&theme).unwrap();
     }
