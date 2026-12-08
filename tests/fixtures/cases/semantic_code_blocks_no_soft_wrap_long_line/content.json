@@ -12,44 +12,63 @@
     ]
   },
   "root": {
-    "id": "grid",
+    "id": "root",
     "role": "document",
     "content": {
       "type": "container",
       "value": {
         "children": [
           {
-            "id": "code.long",
-            "role": "code_block",
-            "preserve_whitespace": true,
+            "id": "root.grid",
+            "role": "body",
             "content": {
-              "type": "code_block",
-              "value": "let extremely_long_identifier_name_that_should_not_soft_wrap_even_in_a_narrow_column = 1234567890; // end"
+              "type": "container",
+              "value": {
+                "children": [
+                  {
+                    "id": "code.long",
+                    "role": "code_block",
+                    "preserve_whitespace": true,
+                    "content": {
+                      "type": "code_block",
+                      "value": "let extremely_long_identifier_name_that_should_not_soft_wrap_even_in_a_narrow_column = 1234567890; // end"
+                    },
+                    "modifiers": [],
+                    "layout": null
+                  }
+                ]
+              }
             },
             "modifiers": [],
-            "layout": null
+            "layout": {
+              "type": "grid",
+              "columns": [
+                {
+                  "pt": 180000
+                }
+              ],
+              "rows": [
+                {
+                  "pt": 400000
+                }
+              ],
+              "gap": 0,
+              "cell_align": {
+                "x": "stretch",
+                "y": "stretch"
+              }
+            }
           }
         ]
       }
     },
     "modifiers": [],
     "layout": {
-      "type": "grid",
-      "columns": [
-        {
-          "pt": 180000
-        }
-      ],
-      "rows": [
-        {
-          "fr": 1
-        }
-      ],
+      "type": "stack",
+      "direction": "vertical",
       "gap": 0,
-      "cell_align": {
-        "x": "stretch",
-        "y": "stretch"
-      }
+      "align_items": "stretch",
+      "justify_content": "start"
     }
   }
 }
