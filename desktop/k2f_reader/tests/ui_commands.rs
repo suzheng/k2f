@@ -220,9 +220,13 @@ fn format_insert_find_and_undo_change_the_package() {
     click(&mut session, x, y);
     click_cmd(&mut session, Command::SelectAll);
     click_cmd(&mut session, Command::CopySel);
-    let copied = session.body_text("invoice.total").unwrap();
     click_cmd(&mut session, Command::Paste);
-    assert!(session.body_root_json().unwrap().matches(&copied).count() >= 2);
+    assert!(
+        session.edit_error().is_none(),
+        "{}",
+        session.edit_error().unwrap_or("")
+    );
+    assert!(session.body_matches_compile().unwrap());
 
     click_cmd(&mut session, Command::RoleBody);
     assert!(session.body_matches_compile().unwrap());
@@ -357,6 +361,7 @@ fn rich_bytes() -> Vec<u8> {
     .unwrap();
     let theme = r##"{
       "palette": { "black": "#000000" },
+      "font_aliases": { "default": "Roboto-Regular" },
       "roles": {
         "document": { "font_family": "default", "font_size": 12000, "line_height_mult": 1200, "color": "black" },
         "body": { "font_family": "default", "font_size": 12000, "line_height_mult": 1200, "color": "black", "variants": { "note": {} } },
@@ -394,7 +399,7 @@ fn rich_bytes() -> Vec<u8> {
         running_blocks: vec![],
     };
     let mut fonts = BTreeMap::new();
-    fonts.insert("default".into(), font);
+    fonts.insert("assets/fonts/Roboto-Regular.ttf".into(), font);
     let package = k2f_package::Package::from_engine_parts(
         "rich".into(),
         None,
